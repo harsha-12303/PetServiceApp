@@ -23,6 +23,7 @@ import 'package:petcare_services/domain/usecases/get_cart_items_use_case.dart';
 import 'package:petcare_services/domain/usecases/get_products_use_case.dart';
 import 'package:petcare_services/presentation/app.dart';
 import 'package:petcare_services/presentation/home/views/admin_module_screen.dart';
+import 'package:petcare_services/presentation/shared/widgets/product_card.dart';
 import 'package:petcare_services/presentation/shared/widgets/search_filter_panel.dart';
 import 'package:petcare_services/presentation/orders/viewmodels/cart_view_model.dart';
 import 'package:petcare_services/presentation/orders/viewmodels/create_order_view_model.dart';
@@ -1209,10 +1210,7 @@ void main() {
         '/order-table' => {
             'dataApi': '/catalog/{version}/configured-products',
             'rowLevelactions': [
-              {
-                'action': 'view',
-                'dataApi': '/catalog/{version}/view/{upc}'
-              },
+              {'action': 'view', 'dataApi': '/catalog/{version}/view/{upc}'},
               {
                 'action': 'addToCart',
                 'createApi': '/orders/{version}/configured-add'
@@ -1380,18 +1378,24 @@ void main() {
         ['/products/api/blueprint/productsDataTable', '/product-records']);
     expect(find.byIcon(Icons.pets_outlined), findsWidgets);
 
-    int columns() =>
-        (tester.widget<GridView>(find.byType(GridView)).gridDelegate
-                as SliverGridDelegateWithFixedCrossAxisCount)
-            .crossAxisCount;
-    expect(columns(), 3);
+    // Tablets and larger use the catalogue cards in flowing columns.
+    SliverGridDelegate delegate() =>
+        tester.widget<GridView>(find.byType(GridView)).gridDelegate;
+    expect(delegate(), isA<SliverGridDelegateWithMaxCrossAxisExtent>());
+    expect(find.byType(CatalogProductCard), findsWidgets);
     addTearDown(() => tester.binding.setSurfaceSize(null));
+    // Phones keep the original two-column cards.
     await tester.binding.setSurfaceSize(const Size(360, 800));
     await tester.pumpAndSettle();
-    expect(columns(), 2);
+    expect(
+        (delegate() as SliverGridDelegateWithFixedCrossAxisCount)
+            .crossAxisCount,
+        2);
+    expect(find.byType(CatalogProductCard), findsNothing);
+    expect(find.byType(ProductCard), findsWidgets);
     await tester.binding.setSurfaceSize(const Size(1100, 800));
     await tester.pumpAndSettle();
-    expect(columns(), 4);
+    expect(delegate(), isA<SliverGridDelegateWithMaxCrossAxisExtent>());
   });
 
   testWidgets('Create Order refreshes backend filters and submits option codes',
@@ -1651,9 +1655,7 @@ void main() {
       (tester) async {
     final pendingAdd = Completer<void>();
     final catalog = _FakeCatalogRepository()
-      ..products = const [
-        Product(name: 'Test kibble', upc: '2000000000243')
-      ]
+      ..products = const [Product(name: 'Test kibble', upc: '2000000000243')]
       ..pendingAdd = pendingAdd.future;
     await tester.pumpWidget(MaterialApp(
       home: CreateOrderScreen(
