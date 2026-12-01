@@ -245,6 +245,16 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
             : _phoneProductGrid(data, products),
       );
     }
+    final tabletProducts = data.tabletProducts;
+    if (tabletProducts != null) {
+      // Product records outside Product Management: catalogue cards on
+      // tablets only; phones keep the record list.
+      return LayoutBuilder(
+        builder: (context, constraints) => constraints.maxWidth >= 600
+            ? _catalogGrid(data, tabletProducts)
+            : _nonProductRecords(data),
+      );
+    }
     return _nonProductRecords(data);
   }
 
@@ -320,8 +330,7 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
         .firstOrNull;
     return ProductGrid(
       bottomPadding: _canCreate ? 96 : null,
-      wideMaxCardExtent: 260,
-      wideItemHeight: 410,
+      catalogLayout: true,
       itemCount: products.length,
       itemBuilder: (context, index) {
         final item = products[index];

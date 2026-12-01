@@ -209,8 +209,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                   product: product,
                   variants: _variants,
                   selectedUpc: _selected?.upc,
-                  onVariantSelected: (id) =>
-                      setState(() => _selectedUpc = id),
+                  onVariantSelected: (id) => setState(() => _selectedUpc = id),
                   isWideLayout: isWideLayout,
                   cartAction: cartAction,
                   areSpecificationsExpanded: _areSpecificationsExpanded,

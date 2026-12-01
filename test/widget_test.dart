@@ -1381,7 +1381,11 @@ void main() {
     // Tablets and larger use the catalogue cards in flowing columns.
     SliverGridDelegate delegate() =>
         tester.widget<GridView>(find.byType(GridView)).gridDelegate;
-    expect(delegate(), isA<SliverGridDelegateWithMaxCrossAxisExtent>());
+    // 800 wide: a narrow tablet gets 4 per row.
+    expect(
+        (delegate() as SliverGridDelegateWithFixedCrossAxisCount)
+            .crossAxisCount,
+        4);
     expect(find.byType(CatalogProductCard), findsWidgets);
     addTearDown(() => tester.binding.setSurfaceSize(null));
     // Phones keep the original two-column cards.
@@ -1395,7 +1399,64 @@ void main() {
     expect(find.byType(ProductCard), findsWidgets);
     await tester.binding.setSurfaceSize(const Size(1100, 800));
     await tester.pumpAndSettle();
-    expect(delegate(), isA<SliverGridDelegateWithMaxCrossAxisExtent>());
+    expect(
+        (delegate() as SliverGridDelegateWithFixedCrossAxisCount)
+            .crossAxisCount,
+        5);
+  });
+
+  testWidgets('Catalogue Products shows box cards on tablets only',
+      (tester) async {
+    const item = MenuItem(
+      code: 'products',
+      name: 'Products',
+      dataTableBlueprintUrl: '/catalog-products-table',
+    );
+    final client = MockClient((request) async {
+      final Object payload = switch (request.url.path) {
+        '/catalog-products-table' => {
+            'dataApi': '/catalog-products',
+            'dataGrid': [
+              {'field': 'productName', 'displayName': 'Product Name'},
+              {'field': 'unitSize', 'displayName': 'Unit Size'},
+            ],
+          },
+        '/catalog-products' => {
+            'records': [
+              {
+                'productName': '100 Vegetarian Veg',
+                'brandName': 'Pedigree',
+                'unitSize': '20kg (2x10kg)',
+                'mrpPrice': 5600.0,
+                'finalPrice': 4528.0,
+              },
+            ],
+          },
+        _ => throw StateError('Unexpected request: ${request.url}'),
+      };
+      return http.Response(jsonEncode(payload), 200);
+    });
+    final repository =
+        AdminModuleRepositoryImpl((_) async => [], client: client);
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.binding.setSurfaceSize(const Size(1600, 1000));
+    await tester.pumpWidget(MaterialApp(
+      home: AdminModuleScreen(
+          item: item, load: () => repository.load('token', item)),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.byType(CatalogProductCard), findsOneWidget);
+    expect(
+        (tester.widget<GridView>(find.byType(GridView)).gridDelegate
+                as SliverGridDelegateWithFixedCrossAxisCount)
+            .crossAxisCount,
+        5);
+    expect(find.text('19%\nOFF'), findsOneWidget);
+    expect(find.text('₹4,528'), findsOneWidget);
+
+    await tester.binding.setSurfaceSize(const Size(360, 800));
+    await tester.pumpAndSettle();
+    expect(find.byType(CatalogProductCard), findsNothing);
   });
 
   testWidgets('Create Order refreshes backend filters and submits option codes',

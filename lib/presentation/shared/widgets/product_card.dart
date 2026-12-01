@@ -15,16 +15,13 @@ class ProductGrid extends StatelessWidget {
     this.bottomPadding,
     this.itemHeight,
     this.maxWideCardWidth,
-    this.wideMaxCardExtent,
-    this.wideItemHeight,
+    this.catalogLayout = false,
   });
 
-  /// On tablets and larger: let columns flow, each card at most this wide
-  /// (the catalogue layout). Phones keep the fixed 2-column grid.
-  final double? wideMaxCardExtent;
-
-  /// Card height when [wideMaxCardExtent] is in use.
-  final double? wideItemHeight;
+  /// Tablets and larger: the catalogue layout, 5 cards per row (fewer on
+  /// narrow tablets) with height following card width. Phones keep the
+  /// fixed 2-column grid.
+  final bool catalogLayout;
 
   /// Extra space below the last row (e.g. room for a floating button).
   final double? bottomPadding;
@@ -41,17 +38,21 @@ class ProductGrid extends StatelessWidget {
           final columns = width >= 1100 ? 4 : (isTablet ? 3 : 2);
           final padding = isTablet ? 24.0 : 16.0;
           const spacing = 12.0;
-          if (isTablet && wideMaxCardExtent != null) {
+          if (isTablet && catalogLayout) {
+            const gap = 16.0;
+            final count = width >= 900 ? 5 : (width >= 750 ? 4 : 3);
+            final cardWidth = (width - 2 * padding - (count - 1) * gap) / count;
             return GridView.builder(
               physics: const AlwaysScrollableScrollPhysics(),
               padding: EdgeInsets.fromLTRB(
                   padding, padding, padding, bottomPadding ?? padding),
               itemCount: itemCount,
-              gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-                maxCrossAxisExtent: wideMaxCardExtent!,
-                mainAxisSpacing: 16,
-                crossAxisSpacing: 16,
-                mainAxisExtent: wideItemHeight ?? 400,
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: count,
+                mainAxisSpacing: gap,
+                crossAxisSpacing: gap,
+                // Square-ish image area plus title, price and action rows.
+                mainAxisExtent: cardWidth + 170,
               ),
               itemBuilder: itemBuilder,
             );

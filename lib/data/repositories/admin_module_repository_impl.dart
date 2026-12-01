@@ -190,6 +190,14 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
                 ),
             ]
           : null,
+      tabletProducts: !isProductManagement &&
+              records.isNotEmpty &&
+              records.every((record) => record['productName'] != null)
+          ? [
+              for (final record in records)
+                _adminProduct(record, columns, null),
+            ]
+          : null,
     );
   }
 
@@ -201,7 +209,11 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
     final variant = _orderedVariants(record).firstOrNull;
     final image = columns
             .where((column) => column.isImage)
-            .map((column) => record[column.field])
+            .map((column) => switch (record[column.field]) {
+                  // Non-product modules store image columns as path lists.
+                  final List list => list.whereType<String>().firstOrNull,
+                  final value => value,
+                })
             .nonNulls
             .firstOrNull ??
         _productImageSource(record, 'mainImage') ??
@@ -244,10 +256,8 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
     return _records(await _get(bearerToken, dataApi, query: filters));
   }
 
-  String? _recordId(Map record) => (record['upc'] ??
-          record['id'] ??
-          record['sku'])
-      ?.toString();
+  String? _recordId(Map record) =>
+      (record['upc'] ?? record['id'] ?? record['sku'])?.toString();
 
   Object? _fieldValue(Map record, String field) => record.containsKey(field)
       ? record[field]

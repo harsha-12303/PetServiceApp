@@ -30,8 +30,7 @@ String? firstIdIn(Map map, List<String> keys) {
   return null;
 }
 
-final _idPlaceholder =
-    RegExp(r'\{(upc|recordId|id)\}', caseSensitive: false);
+final _idPlaceholder = RegExp(r'\{(upc|recordId|id)\}', caseSensitive: false);
 
 /// Fills the first `{upc}` / `{recordId}` / `{id}` placeholder with the
 /// url-encoded [upc].
