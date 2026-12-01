@@ -1,12 +1,40 @@
 import '../../domain/entities/models.dart';
 import 'product_image_paths.dart';
 
+/// Keys a UPC may live under.
+const upcKeys = ['upc', 'UPC', 'upcCode', 'upc_code'];
+
+String? upcIn(Map? map) {
+  if (map == null) return null;
+  for (final key in upcKeys) {
+    final value = map[key]?.toString().trim();
+    if (value != null && value.isNotEmpty) return value;
+  }
+  return null;
+}
+
+/// The record's own UPC, else its default variant's, else its first variant's.
+String? upcOfRecord(Map record) {
+  final own = upcIn(record);
+  if (own != null) return own;
+  final variants = record['variants'];
+  if (variants is! List) return null;
+  final maps = variants.whereType<Map>().toList(growable: false);
+  final preferred = maps.where((v) =>
+      v['isDefault'] == true ||
+      v['isDefault']?.toString().toLowerCase() == 'true');
+  for (final v in [...preferred, ...maps]) {
+    final upc = upcIn(v);
+    if (upc != null) return upc;
+  }
+  return null;
+}
+
 Product productFromRecord(Map record, {List<String>? imageUrls}) {
   final images = imageUrls ?? ProductImagePaths.fromRecord(record);
   return Product(
     name: record['productName']?.toString() ?? 'Unnamed product',
-    variantId: (record['variantId'] ?? record['variant_id'] ?? record['id'])
-        ?.toString(),
+    upc: upcOfRecord(record),
     mainImage: images.firstOrNull,
     imageUrls: images,
     description: record['productDetails']?.toString(),
@@ -24,8 +52,7 @@ Product productFromRecord(Map record, {List<String>? imageUrls}) {
       if (record['variants'] is List)
         for (final v in (record['variants'] as List).whereType<Map>())
           ProductVariant(
-            variantId:
-                (v['variantId'] ?? v['varientId'] ?? v['id'])?.toString(),
+            upc: upcIn(v),
             unitSize: v['unitSize']?.toString(),
             unitType: v['unitType']?.toString(),
             price: v['finalPrice'] ?? v['price'],

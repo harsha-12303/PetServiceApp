@@ -191,7 +191,7 @@ void main() {
     await cart.setQuantity('V1', 0);
     expect(adapter.requests[0].method, 'POST');
     expect(jsonDecode(adapter.requests[0].data as String),
-        {'variantId': 'V1', 'quantity': 3});
+        {'upc': 'V1', 'quantity': 3});
     expect(adapter.requests[1].method, 'DELETE');
     expect(adapter.requests[1].path, 'https://api.test/orders/v1/api/cart/V1');
   });

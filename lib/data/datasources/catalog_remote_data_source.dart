@@ -24,13 +24,17 @@ class CatalogRemoteDataSource {
     return path is String && path.trim().isNotEmpty ? path : null;
   }
 
-  Uri _endpoint(String? path, String fallback, {String? variantId}) {
+  Uri _endpoint(String? path, String fallback, {String? upc}) {
     final base = Uri.parse(ApiConfig.baseUrl);
     var value = (path ?? fallback)
         .trim()
         .replaceAll('{version}', ApiConfig.platformVersion);
-    if (variantId != null) {
-      value = value.replaceAll('{variantId}', Uri.encodeComponent(variantId));
+    if (upc != null) {
+      // Products and cart lines are keyed by UPC.
+      value = value.replaceAll(
+          RegExp(r'\{(upc|recordId|id)\}',
+              caseSensitive: false),
+          Uri.encodeComponent(upc));
     }
     final parsed = Uri.tryParse(value);
     final uri = parsed == null ? null : base.resolveUri(parsed);
@@ -130,12 +134,12 @@ class CatalogRemoteDataSource {
 
   Future<Map<String, dynamic>> getProductDetail(
     String bearerToken,
-    String variantId,
+    String upc,
   ) async {
     final uri = _endpoint(
       _actionEndpoint('view', 'dataApi'),
-      '/catalog/platform/{version}/api/product/{variantId}',
-      variantId: variantId,
+      '/catalog/platform/{version}/api/product/{upc}',
+      upc: upc,
     );
     final response = await _request('GET', uri, bearerToken);
     Object? payload;
@@ -161,7 +165,7 @@ class CatalogRemoteDataSource {
 
   Future<void> addToCart({
     required String bearerToken,
-    required String variantId,
+    required String upc,
     required int quantity,
   }) async {
     final uri = _endpoint(
@@ -172,7 +176,7 @@ class CatalogRemoteDataSource {
       'POST',
       uri,
       bearerToken,
-      body: {'variantId': variantId, 'quantity': quantity},
+      body: {'upc': upc, 'quantity': quantity},
     );
     if (response.statusCode >= 200 && response.statusCode < 300) return;
     try {
@@ -189,12 +193,12 @@ class CatalogRemoteDataSource {
 
   Future<void> removeFromCart({
     required String bearerToken,
-    required String variantId,
+    required String upc,
   }) async {
     final uri = _endpoint(
       _actionEndpoint('removeFromCart', 'deleteApi'),
-      '/orders/platform/{version}/api/cart/{variantId}',
-      variantId: variantId,
+      '/orders/platform/{version}/api/cart/{upc}',
+      upc: upc,
     );
     final response = await _request('DELETE', uri, bearerToken);
     if (response.statusCode >= 200 && response.statusCode < 300) return;

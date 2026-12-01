@@ -1,6 +1,6 @@
 abstract final class ApiConfig {
   static const baseUrl =
-      'https://distance-laura-fits-concerned.trycloudflare.com';
+      'https://rural-republican-stability-cement.trycloudflare.com';
   static const platformVersion = 'v1';
 
   /// Keeps full external image URLs (for example Google Cloud Storage) intact.

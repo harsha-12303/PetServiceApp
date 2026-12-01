@@ -1,6 +1,6 @@
 class CartLine {
   const CartLine({
-    required this.variantId,
+    required this.upc,
     required this.quantity,
     this.name,
     this.size,
@@ -10,7 +10,7 @@ class CartLine {
     this.raw = const {},
   });
 
-  final String variantId;
+  final String upc;
   final int quantity;
   final String? name;
 
@@ -47,9 +47,9 @@ class Cart {
   final double? grandTotal;
   final Object? raw;
 
-  int quantityOf(String variantId) {
+  int quantityOf(String upc) {
     for (final l in lines) {
-      if (l.variantId == variantId) return l.quantity;
+      if (l.upc == upc) return l.quantity;
     }
     return 0;
   }

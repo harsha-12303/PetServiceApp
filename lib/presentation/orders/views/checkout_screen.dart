@@ -89,7 +89,8 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   /// Horizontal padding that centres content on tablets; null on phones.
   static double? _tabletGutter(double width) {
     if (width < _tabletBreakpoint) return null;
-    final maxContent = width >= _wideBreakpoint ? _wideMaxWidth : _narrowMaxWidth;
+    final maxContent =
+        width >= _wideBreakpoint ? _wideMaxWidth : _narrowMaxWidth;
     final gutter = (width - maxContent) / 2;
     return gutter < 24 ? 24 : gutter;
   }
@@ -453,8 +454,8 @@ class _AddressTypeChip extends StatelessWidget {
       color: selected ? AppColors.primary : AppColors.background,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(8),
-        side: BorderSide(
-            color: selected ? AppColors.primary : AppColors.border),
+        side:
+            BorderSide(color: selected ? AppColors.primary : AppColors.border),
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -495,8 +496,7 @@ class _Input extends StatelessWidget {
   final bool tablet;
 
   @override
-  Widget build(BuildContext context) =>
-      tablet ? _buildTablet() : _buildPhone();
+  Widget build(BuildContext context) => tablet ? _buildTablet() : _buildPhone();
 
   Widget _buildTablet() {
     final radius = BorderRadius.circular(8);
@@ -510,9 +510,7 @@ class _Input extends StatelessWidget {
                   text: ' *', style: TextStyle(color: AppColors.primary)),
           ]),
           style: const TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-              color: AppColors.text),
+              fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.text),
         ),
         const SizedBox(height: 6),
         TextFormField(
@@ -581,7 +579,7 @@ class _OrderItemsPanel extends StatelessWidget {
     required this.onDecrease,
   });
   final List<CartItem> items;
-  final bool Function(String? variantId) isUpdating;
+  final bool Function(String? upc) isUpdating;
   final ValueChanged<CartItem> onIncrease;
   final ValueChanged<CartItem> onDecrease;
 
@@ -598,7 +596,7 @@ class _OrderItemsPanel extends StatelessWidget {
           for (var index = 0; index < items.length; index++) ...[
             _OrderItem(
               item: items[index],
-              isUpdating: isUpdating(items[index].product.variantId),
+              isUpdating: isUpdating(items[index].product.upc),
               onIncrease: () => onIncrease(items[index]),
               onDecrease: () => onDecrease(items[index]),
             ),

@@ -58,7 +58,7 @@ class CreateOrderViewModel extends ChangeNotifier {
   }
 
   bool _disposed = false;
-  int quantityFor(String? variantId) => cart.quantityFor(variantId);
+  int quantityFor(String? upc) => cart.quantityFor(upc);
   int get cartItemCount => cart.itemCount;
 
   Future<void> load(String bearerToken) async {
@@ -129,26 +129,25 @@ class CreateOrderViewModel extends ChangeNotifier {
 
   Future<String?> addProductToCart({
     required String bearerToken,
-    required String variantId,
+    required String upc,
   }) =>
       changeQuantity(
         bearerToken: bearerToken,
-        variantId: variantId,
+        upc: upc,
         quantity: 1,
       );
 
   Future<String?> changeQuantity({
     required String bearerToken,
-    required String variantId,
+    required String upc,
     required int quantity,
   }) {
-    final product = products
-            .where((product) => product.variantId == variantId)
-            .firstOrNull ??
-        Product(name: variantId, variantId: variantId);
+    final product =
+        products.where((product) => product.upc == upc).firstOrNull ??
+            Product(name: upc, upc: upc);
     return cart.changeQuantity(
       bearerToken: bearerToken,
-      item: CartItem(product: product, quantity: quantityFor(variantId)),
+      item: CartItem(product: product, quantity: quantityFor(upc)),
       quantity: quantity,
     );
   }

@@ -473,7 +473,7 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
   ) async {
     if (_runningAction || !_canRunAction(action)) return;
     final needsVariant = config.needsVariant(action) &&
-        config.recordValue(record, 'variantId') == null;
+        config.recordValue(record, 'upc') == null;
     final target = needsVariant ? await _chooseVariant(record) : record;
     if (!mounted || target == null) return;
     if (!action.isDelete && action.blueprintApi != null) {
@@ -500,12 +500,12 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
     final raw = record['variants'];
     final variants = raw is List
         ? raw.whereType<Map>().where((variant) =>
-            variant['variantId']?.toString().trim().isNotEmpty == true)
+            variant['upc']?.toString().trim().isNotEmpty == true)
         : const <Map>[];
     if (variants.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-            content: Text('No variant ID is available for this action.')),
+            content: Text('No UPC is available for this action.')),
       );
       return null;
     }
@@ -517,9 +517,9 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
           for (final variant in variants)
             SimpleDialogOption(
               onPressed: () =>
-                  Navigator.of(context).pop(variant['variantId'].toString()),
+                  Navigator.of(context).pop(variant['upc'].toString()),
               child: Text(
-                [variant['unitSize'], variant['unitType'], variant['variantId']]
+                [variant['unitSize'], variant['unitType'], variant['upc']]
                     .where(
                         (value) => value?.toString().trim().isNotEmpty == true)
                     .join(' '),
@@ -528,7 +528,7 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
         ],
       ),
     );
-    return id == null ? null : {...record, 'variantId': id};
+    return id == null ? null : {...record, 'upc': id};
   }
 
   Future<void> _confirmAction(

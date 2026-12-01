@@ -244,8 +244,7 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
     return _records(await _get(bearerToken, dataApi, query: filters));
   }
 
-  String? _recordId(Map record) => (record['variantId'] ??
-          record['variant_id'] ??
+  String? _recordId(Map record) => (record['upc'] ??
           record['id'] ??
           record['sku'])
       ?.toString();

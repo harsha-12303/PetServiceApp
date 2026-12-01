@@ -82,8 +82,8 @@ class _CreateOrderScreenState extends State<CreateOrderScreen> {
   }
 
   Future<void> _addToCart(Product product) async {
-    final variantId = product.variantId;
-    if (variantId == null || variantId.isEmpty) {
+    final upc = product.upc;
+    if (upc == null || upc.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('This product is unavailable to add.')),
       );
@@ -91,7 +91,7 @@ class _CreateOrderScreenState extends State<CreateOrderScreen> {
     }
     final error = await _viewModel.addProductToCart(
       bearerToken: widget.bearerToken,
-      variantId: variantId,
+      upc: upc,
     );
     if (!mounted) return;
     if (error != null) {
@@ -101,11 +101,11 @@ class _CreateOrderScreenState extends State<CreateOrderScreen> {
   }
 
   Future<void> _changeQuantity(Product product, int quantity) async {
-    final variantId = product.variantId;
-    if (variantId == null || variantId.isEmpty) return;
+    final upc = product.upc;
+    if (upc == null || upc.isEmpty) return;
     final error = await _viewModel.changeQuantity(
       bearerToken: widget.bearerToken,
-      variantId: variantId,
+      upc: upc,
       quantity: quantity,
     );
     if (!mounted || error == null) return;
@@ -205,10 +205,10 @@ class _CreateOrderScreenState extends State<CreateOrderScreen> {
           maxWideCardWidth: 230,
           itemBuilder: (context, index) {
             final product = _viewModel.products[index];
-            final quantity = _viewModel.quantityFor(product.variantId);
+            final quantity = _viewModel.quantityFor(product.upc);
             return ProductCard(
               product: product,
-              onTap: product.variantId?.isNotEmpty == true
+              onTap: product.upc?.isNotEmpty == true
                   ? () => Navigator.of(context).push(MaterialPageRoute(
                         builder: (_) => ProductDetailScreen(
                           product: product,
@@ -221,7 +221,7 @@ class _CreateOrderScreenState extends State<CreateOrderScreen> {
                   : null,
               imageAction: _ProductCartAction(
                 quantity: quantity,
-                isUpdating: _viewModel.cart.isUpdating(product.variantId),
+                isUpdating: _viewModel.cart.isUpdating(product.upc),
                 onIncrease: () => _changeQuantity(product, quantity + 1),
                 onDecrease: () => _changeQuantity(product, quantity - 1),
                 onAdd: () => _addToCart(product),

@@ -15,18 +15,18 @@ abstract class CatalogRepository {
 
   Future<Product> getProductDetail({
     required String bearerToken,
-    required String variantId,
+    required String upc,
   });
 
   Future<void> addToCart({
     required String bearerToken,
-    required String variantId,
+    required String upc,
     required int quantity,
   });
 
   Future<void> removeFromCart({
     required String bearerToken,
-    required String variantId,
+    required String upc,
   });
 
   Future<List<CartItem>> getCartItems({required String bearerToken});

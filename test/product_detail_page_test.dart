@@ -12,20 +12,20 @@ class _Catalog implements CatalogRepository {
 
   @override
   Future<Product> getProductDetail(
-          {required String bearerToken, required String variantId}) async =>
+          {required String bearerToken, required String upc}) async =>
       detail;
   @override
   Future<void> addToCart(
           {required String bearerToken,
-          required String variantId,
+          required String upc,
           required int quantity}) async =>
-      added.add(variantId);
+      added.add(upc);
   @override
   Future<List<CartItem>> getCartItems({required String bearerToken}) async =>
       const [];
   @override
   Future<void> removeFromCart(
-      {required String bearerToken, required String variantId}) async {}
+      {required String bearerToken, required String upc}) async {}
   @override
   Future<List<Product>> getProducts(
           {required String bearerToken,
@@ -44,7 +44,7 @@ Future<_Catalog> _open(WidgetTester tester, Product detail) async {
   final catalog = _Catalog(detail);
   await tester.pumpWidget(MaterialApp(
     home: ProductDetailScreen(
-      product: Product(name: detail.name, variantId: 'V1'),
+      product: Product(name: detail.name, upc: 'V1'),
       bearerToken: 't',
       catalogRepository: catalog,
     ),
@@ -58,18 +58,17 @@ void main() {
     await _open(
         tester,
         const Product(
-            name: 'Kibble', variantId: 'V1', description: 'Two\nlines.'));
+            name: 'Kibble', upc: 'V1', description: 'Two\nlines.'));
     expect(find.text('About this product'), findsOneWidget);
     expect(find.text('More'), findsNothing);
   });
 
-  testWidgets('long description: More expands, Less collapses',
-      (tester) async {
+  testWidgets('long description: More expands, Less collapses', (tester) async {
     await _open(
         tester,
         Product(
             name: 'Kibble',
-            variantId: 'V1',
+            upc: 'V1',
             description: List.filled(12, 'A line of text.').join('\n')));
     final text = find.textContaining('A line of text.');
     await tester.scrollUntilVisible(find.text('More'), 200);
@@ -86,7 +85,7 @@ void main() {
       (tester) async {
     await _open(
         tester,
-        const Product(name: 'Kibble', variantId: 'V1', imageUrls: [
+        const Product(name: 'Kibble', upc: 'V1', imageUrls: [
           'https://x.test/1.png',
           'https://x.test/2.png',
           'https://x.test/3.png',
@@ -106,10 +105,10 @@ void main() {
       tester,
       productFromRecord({
         'productName': 'Kibble',
-        'variantId': 'V1',
+        'upc': 'V1',
         'variants': [
           {
-            'variantId': 'V1',
+            'upc': '2000000000014',
             'unitSize': '1',
             'unitType': 'kg',
             'finalPrice': 450,
@@ -117,7 +116,7 @@ void main() {
             'isDefault': true,
           },
           {
-            'variantId': 'V3',
+            'upc': '2000000000038',
             'unitSize': '3',
             'unitType': 'kg',
             'finalPrice': 1200,
@@ -137,6 +136,6 @@ void main() {
 
     await tester.tap(find.text('Add +'));
     await tester.pumpAndSettle();
-    expect(catalog.added, ['V3']);
+    expect(catalog.added, ['2000000000038']);
   });
 }
