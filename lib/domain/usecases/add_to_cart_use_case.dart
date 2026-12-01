@@ -6,12 +6,12 @@ class AddToCartUseCase {
 
   Future<void> call({
     required String bearerToken,
-    required String variantId,
+    required String upc,
     required int quantity,
   }) =>
       _repository.addToCart(
         bearerToken: bearerToken,
-        variantId: variantId,
+        upc: upc,
         quantity: quantity,
       );
 }
@@ -22,10 +22,10 @@ class RemoveFromCartUseCase {
 
   Future<void> call({
     required String bearerToken,
-    required String variantId,
+    required String upc,
   }) =>
       _repository.removeFromCart(
         bearerToken: bearerToken,
-        variantId: variantId,
+        upc: upc,
       );
 }

@@ -5,9 +5,9 @@ class GetProductDetailUseCase {
   const GetProductDetailUseCase(this._repository);
   final CatalogRepository _repository;
 
-  Future<Product> call(String bearerToken, String variantId) =>
+  Future<Product> call(String bearerToken, String upc) =>
       _repository.getProductDetail(
         bearerToken: bearerToken,
-        variantId: variantId,
+        upc: upc,
       );
 }

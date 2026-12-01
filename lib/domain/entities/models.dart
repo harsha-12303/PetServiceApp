@@ -50,7 +50,7 @@ class MenuItem {
 class Product {
   const Product({
     required this.name,
-    this.variantId,
+    this.upc,
     this.mainImage,
     this.imageUrls = const [],
     this.description,
@@ -68,7 +68,9 @@ class Product {
   });
 
   final String name;
-  final String? variantId;
+
+  /// 13-digit UPC: the key for every cart operation.
+  final String? upc;
   final String? mainImage;
   final List<String> imageUrls;
   final String? description;
@@ -114,10 +116,10 @@ class Product {
   }
 }
 
-/// One pack size of a product: its own id, size, price, MRP and images.
+/// One pack size of a product: its own UPC, size, price, MRP and images.
 class ProductVariant {
   const ProductVariant({
-    this.variantId,
+    this.upc,
     this.unitSize,
     this.unitType,
     this.price,
@@ -126,7 +128,8 @@ class ProductVariant {
     this.isDefault = false,
   });
 
-  final String? variantId;
+  /// 13-digit UPC of this pack size, used for cart operations.
+  final String? upc;
   final String? unitSize;
   final String? unitType;
   final Object? price;

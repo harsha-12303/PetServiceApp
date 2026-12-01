@@ -263,9 +263,9 @@ class AdminModuleConfiguration {
         [action.endpoint, action.blueprintApi].whereType<String>();
     final payloadMapping = action.definition['payloadMapping'];
     return endpoints.any((path) =>
-            path.contains('{variantId}') ||
-            (recordId == 'variantId' && path.contains('{recordId}'))) ||
-        (payloadMapping is Map && payloadMapping.containsValue('variantId'));
+            path.contains('{upc}') ||
+            (recordId == 'upc' && path.contains('{recordId}'))) ||
+        (payloadMapping is Map && payloadMapping.containsValue('upc'));
   }
 
   Map<String, dynamic>? get createAction {
@@ -331,7 +331,7 @@ class AdminModuleConfiguration {
     if (record[field] != null) return record[field];
     final direct = field.split('.').fold<Object?>(
         record, (value, key) => value is Map ? value[key] : null);
-    if (direct != null || field != 'variantId') return direct;
+    if (direct != null || field != 'upc') return direct;
     final variants = record['variants'];
     if (variants is! List) return null;
     final rows = variants.whereType<Map>().toList(growable: false);

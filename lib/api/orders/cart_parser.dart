@@ -1,11 +1,10 @@
 import 'cart_models.dart';
-import 'product_service.dart' show variantIdKeys, firstIdIn;
+import 'product_service.dart' show upcKeys, firstIdIn;
 
 // The cart response has no fixed shape: walk it and treat every object with a
-// variant id and a quantity > 0 as a line.
+// UPC and a quantity > 0 as a line.
 
 const _maxDepth = 6;
-const _lineIdKeys = ['variantId', 'varientId', 'variant_id'];
 const _qtyKeys = ['quantity', 'qty', 'cartQuantity', 'count'];
 const _nameKeys = ['productName', 'name', 'title', 'displayName'];
 const _sizeKeys = ['unitSize', 'size', 'packSize', 'weight'];
@@ -40,7 +39,7 @@ Cart parseCart(Object? body) {
     } else if (node is Map) {
       final line = _lineFrom(node);
       if (line != null) {
-        if (seen.add(line.variantId)) lines.add(line);
+        if (seen.add(line.upc)) lines.add(line);
         return;
       }
       for (final v in node.values) {
@@ -87,8 +86,8 @@ Object? _firstOf(Object? v) => v is List && v.isNotEmpty ? v.first : null;
 
 CartLine? _lineFrom(Map obj) {
   final variant = obj['variant'] is Map ? obj['variant'] as Map : null;
-  final id = firstIdIn(obj, _lineIdKeys) ??
-      (variant == null ? null : firstIdIn(variant, variantIdKeys));
+  final id = firstIdIn(obj, upcKeys) ??
+      (variant == null ? null : firstIdIn(variant, upcKeys));
   if (id == null) return null;
   final qty = parseLooseNumber(_first(obj, _qtyKeys))?.toInt() ?? 0;
   if (qty <= 0) return null;
@@ -111,7 +110,7 @@ CartLine? _lineFrom(Map obj) {
   }
 
   return CartLine(
-    variantId: id,
+    upc: id,
     quantity: qty,
     name: _text(lookup(_nameKeys)),
     size: _sizeText(_text(lookup(_sizeKeys)), _text(lookup(_unitKeys))),

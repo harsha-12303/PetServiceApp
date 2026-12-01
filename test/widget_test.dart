@@ -285,7 +285,7 @@ void main() {
               {
                 'action': 'view',
                 'displayName': 'View Product',
-                'dataApi': '/management-detail/{variantId}'
+                'dataApi': '/management-detail/{upc}'
               },
               {
                 'action': 'edit',
@@ -307,8 +307,8 @@ void main() {
                 'productName': productName,
                 'sku': 'SKU-42',
                 'variants': [
-                  {'variantId': 'VAR-41'},
-                  {'variantId': 'VAR-42'},
+                  {'upc': 'VAR-41'},
+                  {'upc': 'VAR-42'},
                 ],
               },
           ];
@@ -377,7 +377,7 @@ void main() {
             'lifeStage': 'Kitten',
             'variants': [
               {
-                'variantId': 'VAR-41',
+                'upc': 'VAR-41',
                 'unitSize': '100',
                 'mrpPrice': 120,
                 'finalPrice': 100,
@@ -397,7 +397,7 @@ void main() {
               reason: 'the kept image must not be removed');
           expect(jsonDecode(parts['variants']!.single), [
             {
-              'variantId': 'VAR-41',
+              'upc': 'VAR-41',
               'unitSize': '100',
               'mrpPrice': 120,
               'finalPrice': 90.5,
@@ -1211,7 +1211,7 @@ void main() {
             'rowLevelactions': [
               {
                 'action': 'view',
-                'dataApi': '/catalog/{version}/view/{variantId}'
+                'dataApi': '/catalog/{version}/view/{upc}'
               },
               {
                 'action': 'addToCart',
@@ -1235,8 +1235,7 @@ void main() {
         expect(request.url.queryParameters['q'], 'k');
       }
       if (request.url.path == '/orders/v1/configured-add') {
-        expect(
-            jsonDecode(request.body), {'variantId': 'DOG-001', 'quantity': 1});
+        expect(jsonDecode(request.body), {'upc': 'DOG-001', 'quantity': 1});
       }
       return http.Response(jsonEncode(payload), 200);
     });
@@ -1258,9 +1257,8 @@ void main() {
     await catalog.getProducts(bearerToken: 'token');
     await catalog.getProducts(
         bearerToken: 'token', filters: const ProductFilters(query: 'k'));
-    await catalog.getProductDetail(bearerToken: 'token', variantId: 'DOG-001');
-    await catalog.addToCart(
-        bearerToken: 'token', variantId: 'DOG-001', quantity: 1);
+    await catalog.getProductDetail(bearerToken: 'token', upc: 'DOG-001');
+    await catalog.addToCart(bearerToken: 'token', upc: 'DOG-001', quantity: 1);
     await catalog.getCartItems(bearerToken: 'token');
     expect(requests, [
       'GET /order-table',
@@ -1297,7 +1295,7 @@ void main() {
               {
                 'field': 'mainImage',
                 'displayName': 'Image',
-                'imageApi': '/products/api/images/{variantId}',
+                'imageApi': '/products/api/images/{upc}',
                 'mobileDisplay': true,
               },
               {'field': 'productName', 'displayName': 'Product'},
@@ -1319,7 +1317,7 @@ void main() {
                 'sku': 'TREAT-01',
                 'variants': [
                   {
-                    'variantId': 'other-variant',
+                    'upc': 'other-variant',
                     'isActive': true,
                     'isDefault': false,
                     'unitSize': '500g',
@@ -1328,7 +1326,7 @@ void main() {
                         'https://storage.googleapis.com/petcare/other.webp',
                   },
                   {
-                    'variantId': 'default-variant',
+                    'upc': 'default-variant',
                     'isActive': true,
                     'isDefault': true,
                     'unitSize': '100g',
@@ -1584,8 +1582,8 @@ void main() {
       (tester) async {
     final catalog = _FakeCatalogRepository()
       ..products = const [
-        Product(name: 'Kibble', variantId: 'DOG-001'),
-        Product(name: 'Treats', variantId: 'DOG-002'),
+        Product(name: 'Kibble', upc: 'DOG-001'),
+        Product(name: 'Treats', upc: 'DOG-002'),
       ];
     await tester.pumpWidget(MaterialApp(
       home: CreateOrderScreen(
@@ -1653,7 +1651,9 @@ void main() {
       (tester) async {
     final pendingAdd = Completer<void>();
     final catalog = _FakeCatalogRepository()
-      ..products = const [Product(name: 'Test kibble', variantId: 'DOG-001')]
+      ..products = const [
+        Product(name: 'Test kibble', upc: '2000000000243')
+      ]
       ..pendingAdd = pendingAdd.future;
     await tester.pumpWidget(MaterialApp(
       home: CreateOrderScreen(
@@ -1894,7 +1894,7 @@ void main() {
     expect(ApiConfig.resolveImageUrl(cloudUrl), cloudUrl);
   });
 
-  test('view product request uses variantId and bearer token', () async {
+  test('view product request uses upc and bearer token', () async {
     http.Request? request;
     final source = CatalogRemoteDataSource(client: MockClient((value) async {
       request = value;
@@ -1913,7 +1913,7 @@ void main() {
     expect(detail['productDetails'], 'Complete nutrition for dogs');
   });
 
-  test('Add + posts variantId and quantity to the cart API', () async {
+  test('Add + posts upc and quantity to the cart API', () async {
     http.Request? request;
     final source = CatalogRemoteDataSource(client: MockClient((value) async {
       request = value;
@@ -1921,13 +1921,13 @@ void main() {
     }));
     await source.addToCart(
       bearerToken: 'token',
-      variantId: 'DOG-001',
+      upc: 'DOG-001',
       quantity: 1,
     );
     expect(request!.method, 'POST');
     expect(request!.url.path, '/orders/platform/v1/api/cart');
     expect(request!.headers['authorization'], 'Bearer token');
-    expect(jsonDecode(request!.body), {'variantId': 'DOG-001', 'quantity': 1});
+    expect(jsonDecode(request!.body), {'upc': 'DOG-001', 'quantity': 1});
   });
 
   test('cart data source fetches cart products with bearer token', () async {
@@ -1942,13 +1942,13 @@ void main() {
     expect(request!.headers['authorization'], 'Bearer token');
   });
 
-  test('cart removal sends DELETE with variantId and bearer token', () async {
+  test('cart removal sends DELETE with upc and bearer token', () async {
     http.Request? request;
     final source = CatalogRemoteDataSource(client: MockClient((value) async {
       request = value;
       return http.Response('', 204);
     }));
-    await source.removeFromCart(bearerToken: 'token', variantId: 'DOG-001');
+    await source.removeFromCart(bearerToken: 'token', upc: 'DOG-001');
     expect(request!.method, 'DELETE');
     expect(request!.url.path, '/orders/platform/v1/api/cart/DOG-001');
     expect(request!.headers['authorization'], 'Bearer token');
@@ -1979,7 +1979,7 @@ void main() {
     final catalog = _FakeCatalogRepository()
       ..cartItems = [
         CartItem(
-          product: Product(name: 'Kibble', variantId: 'DOG-001'),
+          product: Product(name: 'Kibble', upc: 'DOG-001'),
           quantity: 2,
         ),
       ];
@@ -1998,23 +1998,23 @@ void main() {
 
     await viewModel.changeQuantity(
       bearerToken: 'token',
-      variantId: 'DOG-001',
+      upc: 'DOG-001',
       quantity: 3,
     );
 
     expect(store.quantities['DOG-001'], 3);
     expect(catalog.cartUpdates, [
-      {'variantId': 'DOG-001', 'quantity': 3},
+      {'upc': 'DOG-001', 'quantity': 3},
     ]);
 
     await viewModel.changeQuantity(
       bearerToken: 'token',
-      variantId: 'DOG-001',
+      upc: 'DOG-001',
       quantity: 0,
     );
 
     expect(store.quantities.containsKey('DOG-001'), isFalse);
-    expect(catalog.removedVariantIds, ['DOG-001']);
+    expect(catalog.removedUpcs, ['DOG-001']);
   });
 
   test('a local cart-cache error does not prevent an API cart update',
@@ -2031,14 +2031,14 @@ void main() {
 
     final error = await viewModel.changeQuantity(
       bearerToken: 'token',
-      variantId: 'DOG-001',
+      upc: 'DOG-001',
       quantity: 1,
     );
 
     expect(error, isNull);
     expect(viewModel.quantityFor('DOG-001'), 1);
     expect(catalog.cartUpdates, [
-      {'variantId': 'DOG-001', 'quantity': 1},
+      {'upc': 'DOG-001', 'quantity': 1},
     ]);
   });
 
@@ -2055,12 +2055,12 @@ void main() {
 
     final error = await viewModel.addProductToCart(
       bearerToken: 'token',
-      variantId: 'DOG-001',
+      upc: 'DOG-001',
     );
 
     expect(error, isNull);
     expect(catalog.cartUpdates, [
-      {'variantId': 'DOG-001', 'quantity': 1},
+      {'upc': 'DOG-001', 'quantity': 1},
     ]);
   });
 
@@ -2068,7 +2068,7 @@ void main() {
     final catalog = _FakeCatalogRepository()
       ..cartItems = [
         CartItem(
-          product: Product(name: 'Kibble', variantId: 'DOG-001'),
+          product: Product(name: 'Kibble', upc: '2000000000243'),
           quantity: 1,
         ),
       ];
@@ -2078,7 +2078,7 @@ void main() {
       RemoveFromCartUseCase(catalog),
     )..items = const [
         CartItem(
-          product: Product(name: 'Kibble', variantId: 'DOG-001'),
+          product: Product(name: 'Kibble', upc: '2000000000243'),
           quantity: 1,
         ),
       ];
@@ -2092,7 +2092,7 @@ void main() {
     expect(error, isNull);
     expect(viewModel.items.single.quantity, 2);
     expect(catalog.cartUpdates, [
-      {'variantId': 'DOG-001', 'quantity': 2},
+      {'upc': '2000000000243', 'quantity': 2},
     ]);
 
     final removeError = await viewModel.changeQuantity(
@@ -2103,7 +2103,7 @@ void main() {
 
     expect(removeError, isNull);
     expect(viewModel.items, isEmpty);
-    expect(catalog.removedVariantIds, ['DOG-001']);
+    expect(catalog.removedUpcs, ['2000000000243']);
   });
 }
 
@@ -2121,7 +2121,7 @@ class _FakeAuthRepository implements AuthRepository {
 class _FakeCatalogRepository implements CatalogRepository {
   Map<String, String> lastProductQuery = {};
   final cartUpdates = <Map<String, Object>>[];
-  final removedVariantIds = <String>[];
+  final removedUpcs = <String>[];
   List<CartItem> cartItems = [];
   List<Product> products = const [];
   Future<void>? pendingAdd;
@@ -2144,24 +2144,23 @@ class _FakeCatalogRepository implements CatalogRepository {
   @override
   Future<Product> getProductDetail({
     required String bearerToken,
-    required String variantId,
+    required String upc,
   }) async =>
-      products.where((product) => product.variantId == variantId).firstOrNull ??
+      products.where((product) => product.upc == upc).firstOrNull ??
       const Product(name: 'Test product');
 
   @override
   Future<void> addToCart({
     required String bearerToken,
-    required String variantId,
+    required String upc,
     required int quantity,
   }) async {
-    cartUpdates.add({'variantId': variantId, 'quantity': quantity});
+    cartUpdates.add({'upc': upc, 'quantity': quantity});
     await pendingAdd;
-    final index =
-        cartItems.indexWhere((item) => item.product.variantId == variantId);
+    final index = cartItems.indexWhere((item) => item.product.upc == upc);
     final product = index >= 0
         ? cartItems[index].product
-        : Product(name: 'Test product', variantId: variantId);
+        : Product(name: 'Test product', upc: upc);
     if (index >= 0) {
       cartItems[index] = CartItem(product: product, quantity: quantity);
     } else {
@@ -2175,11 +2174,11 @@ class _FakeCatalogRepository implements CatalogRepository {
   @override
   Future<void> removeFromCart({
     required String bearerToken,
-    required String variantId,
+    required String upc,
   }) async {
-    removedVariantIds.add(variantId);
+    removedUpcs.add(upc);
     cartItems = cartItems
-        .where((item) => item.product.variantId != variantId)
+        .where((item) => item.product.upc != upc)
         .toList(growable: false);
   }
 
@@ -2195,11 +2194,11 @@ class _FakeCartQuantityStore implements CartQuantityStore {
   Future<Map<String, int>> loadQuantities() async => Map.of(quantities);
 
   @override
-  Future<void> saveQuantity(String variantId, int quantity) async {
+  Future<void> saveQuantity(String upc, int quantity) async {
     if (quantity < 1) {
-      quantities.remove(variantId);
+      quantities.remove(upc);
     } else {
-      quantities[variantId] = quantity;
+      quantities[upc] = quantity;
     }
   }
 }
@@ -2209,7 +2208,7 @@ class _FailingCartQuantityStore implements CartQuantityStore {
   Future<Map<String, int>> loadQuantities() async => {};
 
   @override
-  Future<void> saveQuantity(String variantId, int quantity) =>
+  Future<void> saveQuantity(String upc, int quantity) =>
       Future.error(Exception('Local storage is unavailable.'));
 }
 

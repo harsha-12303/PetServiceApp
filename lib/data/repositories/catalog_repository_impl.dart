@@ -43,30 +43,30 @@ class CatalogRepositoryImpl
   @override
   Future<Product> getProductDetail({
     required String bearerToken,
-    required String variantId,
+    required String upc,
   }) async =>
-      productFromRecord(await _remote.getProductDetail(bearerToken, variantId));
+      productFromRecord(await _remote.getProductDetail(bearerToken, upc));
 
   @override
   Future<void> addToCart({
     required String bearerToken,
-    required String variantId,
+    required String upc,
     required int quantity,
   }) =>
       _remote.addToCart(
         bearerToken: bearerToken,
-        variantId: variantId,
+        upc: upc,
         quantity: quantity,
       );
 
   @override
   Future<void> removeFromCart({
     required String bearerToken,
-    required String variantId,
+    required String upc,
   }) =>
       _remote.removeFromCart(
         bearerToken: bearerToken,
-        variantId: variantId,
+        upc: upc,
       );
 
   @override

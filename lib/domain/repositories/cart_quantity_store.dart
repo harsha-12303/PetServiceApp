@@ -5,6 +5,6 @@
 abstract class CartQuantityStore {
   Future<Map<String, int>> loadQuantities();
 
-  /// Saves [quantity] for [variantId]. A quantity of zero removes it.
-  Future<void> saveQuantity(String variantId, int quantity);
+  /// Saves [quantity] for [upc]. A quantity of zero removes it.
+  Future<void> saveQuantity(String upc, int quantity);
 }

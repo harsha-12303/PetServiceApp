@@ -55,18 +55,18 @@ class CartService {
 
   /// Sends the NEW TOTAL quantity (not a delta). 0 or less removes the line,
   /// because the POST does not accept 0.
-  Future<void> setQuantity(String variantId, int quantity) async {
-    if (quantity <= 0) return remove(variantId);
+  Future<void> setQuantity(String upc, int quantity) async {
+    if (quantity <= 0) return remove(upc);
     await _client.post(
       _client.env.resolveApiPath(_writeApi),
-      body: {'variantId': variantId, 'quantity': quantity},
+      body: {'upc': upc, 'quantity': quantity},
     );
   }
 
-  /// `DELETE {createApi}/{variantId}`.
-  Future<void> remove(String variantId) async {
+  /// `DELETE {createApi}/{upc}`.
+  Future<void> remove(String upc) async {
     await _client
-        .delete(removePath(_client.env.resolveApiPath(_writeApi), variantId));
+        .delete(removePath(_client.env.resolveApiPath(_writeApi), upc));
   }
 
   String get _writeApi {
@@ -77,10 +77,10 @@ class CartService {
 }
 
 /// The resolved createApi without its trailing `/`, plus `/<encoded id>`.
-String removePath(String resolvedCreateApi, String variantId) {
+String removePath(String resolvedCreateApi, String upc) {
   var base = resolvedCreateApi;
   while (base.endsWith('/')) {
     base = base.substring(0, base.length - 1);
   }
-  return '$base/${Uri.encodeComponent(variantId)}';
+  return '$base/${Uri.encodeComponent(upc)}';
 }

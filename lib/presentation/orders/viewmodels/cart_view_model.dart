@@ -18,21 +18,20 @@ class CartViewModel extends ChangeNotifier {
   bool isLoading = false;
   String? errorMessage;
   List<CartItem> items = const [];
-  final Set<String> updatingVariantIds = {};
+  final Set<String> updatingUpcs = {};
 
   int get itemCount => items.fold(0, (total, item) => total + item.quantity);
 
-  int quantityFor(String? variantId) => variantId == null
+  int quantityFor(String? upc) => upc == null
       ? 0
       : items
-          .where((item) => item.product.variantId == variantId)
+          .where((item) => item.product.upc == upc)
           .fold(0, (total, item) => total + item.quantity);
 
-  bool isUpdating(String? variantId) =>
-      variantId != null && updatingVariantIds.contains(variantId);
+  bool isUpdating(String? upc) => upc != null && updatingUpcs.contains(upc);
 
   Future<void> load(String bearerToken) async {
-    if (isLoading || updatingVariantIds.isNotEmpty) return;
+    if (isLoading || updatingUpcs.isNotEmpty) return;
     isLoading = true;
     errorMessage = null;
     notifyListeners();
@@ -53,21 +52,20 @@ class CartViewModel extends ChangeNotifier {
     required CartItem item,
     required int quantity,
   }) async {
-    final variantId = item.product.variantId;
-    if (variantId == null || variantId.isEmpty) {
-      return 'This product cannot be updated because it has no variant ID.';
+    final upc = item.product.upc;
+    if (upc == null || upc.isEmpty) {
+      return 'This product cannot be updated because it has no UPC.';
     }
-    if (quantity < 0 || isLoading || isUpdating(variantId)) return null;
+    if (quantity < 0 || isLoading || isUpdating(upc)) return null;
     if (errorMessage != null) return errorMessage;
-    final previousItem = items
-        .where((entry) => entry.product.variantId == variantId)
-        .firstOrNull;
+    final previousItem =
+        items.where((entry) => entry.product.upc == upc).firstOrNull;
     if ((previousItem?.quantity ?? 0) == quantity) return null;
 
-    updatingVariantIds.add(variantId);
+    updatingUpcs.add(upc);
     final product = previousItem?.product ?? item.product;
     _setItem(
-        variantId,
+        upc,
         quantity == 0
             ? null
             : CartItem(
@@ -79,37 +77,36 @@ class CartViewModel extends ChangeNotifier {
       if (quantity == 0) {
         await _removeFromCart(
           bearerToken: bearerToken,
-          variantId: variantId,
+          upc: upc,
         );
       } else {
         await _addToCart(
           bearerToken: bearerToken,
-          variantId: variantId,
+          upc: upc,
           quantity: quantity,
         );
       }
       try {
-        await _quantityStore?.saveQuantity(variantId, quantity);
+        await _quantityStore?.saveQuantity(upc, quantity);
       } on Exception {
         // A device cache failure does not undo a confirmed cart update.
       }
       return null;
     } on AppException catch (error) {
-      _setItem(variantId, previousItem);
+      _setItem(upc, previousItem);
       return error.message;
     } on Exception {
-      _setItem(variantId, previousItem);
+      _setItem(upc, previousItem);
       return 'Could not update the cart quantity.';
     } finally {
-      updatingVariantIds.remove(variantId);
+      updatingUpcs.remove(upc);
       notifyListeners();
     }
   }
 
-  void _setItem(String variantId, CartItem? replacement) {
+  void _setItem(String upc, CartItem? replacement) {
     final updatedItems = List<CartItem>.of(items);
-    final index =
-        updatedItems.indexWhere((item) => item.product.variantId == variantId);
+    final index = updatedItems.indexWhere((item) => item.product.upc == upc);
     if (index >= 0) {
       if (replacement == null) {
         updatedItems.removeAt(index);

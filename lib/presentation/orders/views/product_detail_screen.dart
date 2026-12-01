@@ -45,7 +45,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
   bool _areSpecificationsExpanded = true;
 
   /// The pack size the user picked (null: the one they opened).
-  String? _selectedVariantId;
+  String? _selectedUpc;
 
   @override
   void initState() {
@@ -61,9 +61,9 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
         );
     _cartViewModel.addListener(_refresh);
     if (widget.cartViewModel == null) _cartViewModel.load(widget.bearerToken);
-    final variantId = widget.product.variantId;
-    if (variantId != null && variantId.isNotEmpty) {
-      _viewModel.load(widget.bearerToken, variantId);
+    final upc = widget.product.upc;
+    if (upc != null && upc.isNotEmpty) {
+      _viewModel.load(widget.bearerToken, upc);
     }
   }
 
@@ -81,7 +81,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
   Product get _loaded => _viewModel.product ?? widget.product;
 
   List<ProductVariant> get _variants => _loaded.variants
-      .where((v) => v.variantId?.isNotEmpty == true)
+      .where((v) => v.upc?.isNotEmpty == true)
       .toList(growable: false);
 
   /// The selected pack size: the user's pick, else the one that was opened,
@@ -90,20 +90,20 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     final variants = _variants;
     if (variants.isEmpty) return null;
     for (final id in [
-      _selectedVariantId,
-      widget.product.variantId,
-      _loaded.variantId,
+      _selectedUpc,
+      widget.product.upc,
+      _loaded.upc,
     ]) {
       if (id == null) continue;
       for (final v in variants) {
-        if (v.variantId == id) return v;
+        if (v.upc == id) return v;
       }
     }
     return variants.where((v) => v.isDefault).firstOrNull ?? variants.first;
   }
 
   /// The product as shown: the loaded product with the selected pack size's
-  /// id, size, price, MRP and images.
+  /// UPC, size, price, MRP and images.
   Product get _product {
     final p = _loaded;
     final v = _selected;
@@ -111,7 +111,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     final images = v.images.isNotEmpty ? v.images : p.imageUrls;
     return Product(
       name: p.name,
-      variantId: v.variantId,
+      upc: v.upc,
       mainImage: images.firstOrNull ?? p.mainImage,
       imageUrls: images,
       description: p.description,
@@ -131,9 +131,9 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
 
   Future<void> _changeQuantity(int quantity) async {
     final product =
-        _product.variantId?.isNotEmpty == true ? _product : widget.product;
-    final variantId = product.variantId;
-    if (variantId == null || variantId.isEmpty) {
+        _product.upc?.isNotEmpty == true ? _product : widget.product;
+    final upc = product.upc;
+    if (upc == null || upc.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('This product is unavailable to update.')),
       );
@@ -148,11 +148,10 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
   }
 
-  String? get _variantId => _product.variantId?.isNotEmpty == true
-      ? _product.variantId
-      : widget.product.variantId;
+  String? get _upc =>
+      _product.upc?.isNotEmpty == true ? _product.upc : widget.product.upc;
 
-  int get _quantity => _cartViewModel.quantityFor(_variantId);
+  int get _quantity => _cartViewModel.quantityFor(_upc);
 
   int get _cartItemCount => _cartViewModel.itemCount;
 
@@ -162,7 +161,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     final product = _product;
     final cartAction = _StickyCartAction(
       quantity: _quantity,
-      isUpdating: _cartViewModel.isUpdating(_variantId),
+      isUpdating: _cartViewModel.isUpdating(_upc),
       isLoading: _cartViewModel.isLoading,
       onAdd: () => _changeQuantity(1),
       onIncrease: () => _changeQuantity(_quantity + 1),
@@ -209,9 +208,9 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
               : _ProductDetails(
                   product: product,
                   variants: _variants,
-                  selectedVariantId: _selected?.variantId,
+                  selectedUpc: _selected?.upc,
                   onVariantSelected: (id) =>
-                      setState(() => _selectedVariantId = id),
+                      setState(() => _selectedUpc = id),
                   isWideLayout: isWideLayout,
                   cartAction: cartAction,
                   areSpecificationsExpanded: _areSpecificationsExpanded,
@@ -447,7 +446,7 @@ class _ProductDetails extends StatelessWidget {
   const _ProductDetails({
     required this.product,
     required this.variants,
-    required this.selectedVariantId,
+    required this.selectedUpc,
     required this.onVariantSelected,
     required this.isWideLayout,
     required this.cartAction,
@@ -456,7 +455,7 @@ class _ProductDetails extends StatelessWidget {
   });
   final Product product;
   final List<ProductVariant> variants;
-  final String? selectedVariantId;
+  final String? selectedUpc;
   final ValueChanged<String> onVariantSelected;
   final bool isWideLayout;
   final Widget cartAction;
@@ -495,7 +494,7 @@ class _ProductDetails extends StatelessWidget {
         const SizedBox(height: 22),
         _VariantSelector(
           variants: variants,
-          selectedId: selectedVariantId,
+          selectedId: selectedUpc,
           onSelected: onVariantSelected,
         ),
       ] else if (product.unitLabel.isNotEmpty) ...[
@@ -700,8 +699,8 @@ class _VariantSelector extends StatelessWidget {
             for (final v in variants)
               _VariantCard(
                 variant: v,
-                selected: v.variantId == selectedId,
-                onTap: () => onSelected(v.variantId!),
+                selected: v.upc == selectedId,
+                onTap: () => onSelected(v.upc!),
               ),
           ]),
         ],
@@ -869,7 +868,7 @@ class _DetailSection extends StatelessWidget {
       ('Breed size', product.breedSize),
       ('Unit size', product.unitLabel),
       ('Price', product.price == null ? null : '₹${_money(product.price)}'),
-      ('Variant ID', product.variantId),
+      ('UPC', product.upc),
     ].where((detail) => detail.$2 != null && detail.$2!.isNotEmpty).toList();
     return Container(
       clipBehavior: Clip.antiAlias,

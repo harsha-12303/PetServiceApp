@@ -133,7 +133,7 @@ class _ItemsCard extends StatelessWidget {
   });
   final List<CartItem> items;
   final _CartSummary summary;
-  final bool Function(String? variantId) isUpdating;
+  final bool Function(String? upc) isUpdating;
   final ValueChanged<CartItem> onIncrease;
   final ValueChanged<CartItem> onDecrease;
 
@@ -174,7 +174,7 @@ class _ItemsCard extends StatelessWidget {
           for (var index = 0; index < items.length; index++) ...[
             _CartItemRow(
               item: items[index],
-              isUpdating: isUpdating(items[index].product.variantId),
+              isUpdating: isUpdating(items[index].product.upc),
               onIncrease: () => onIncrease(items[index]),
               onDecrease: () => onDecrease(items[index]),
             ),

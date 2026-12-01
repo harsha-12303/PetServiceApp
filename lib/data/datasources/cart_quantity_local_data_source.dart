@@ -8,7 +8,7 @@ class CartQuantityLocalDataSource implements CartQuantityStore {
   CartQuantityLocalDataSource({SharedPreferencesAsync? preferences})
       : _preferences = preferences ?? SharedPreferencesAsync();
 
-  static const _storageKey = 'petwork_cart_quantities';
+  static const _storageKey = 'petwork_cart_quantities_upc';
   final SharedPreferencesAsync _preferences;
 
   @override
@@ -31,12 +31,12 @@ class CartQuantityLocalDataSource implements CartQuantityStore {
   }
 
   @override
-  Future<void> saveQuantity(String variantId, int quantity) async {
+  Future<void> saveQuantity(String upc, int quantity) async {
     final quantities = await loadQuantities();
     if (quantity < 1) {
-      quantities.remove(variantId);
+      quantities.remove(upc);
     } else {
-      quantities[variantId] = quantity;
+      quantities[upc] = quantity;
     }
     await _preferences.setString(_storageKey, jsonEncode(quantities));
   }

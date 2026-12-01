@@ -2,33 +2,33 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:petcare_services/api/petwork_api.dart';
 
 void main() {
-  group('variantIdOf', () {
+  group('upcOf', () {
     test('prefers the default variant, then the first, then the record', () {
       expect(
-          variantIdOf({
+          upcOf({
             'variants': [
-              {'variantId': 'A'},
-              {'variantId': 'B', 'isDefault': true}
+              {'upc': 'A'},
+              {'upc': 'B', 'isDefault': true}
             ]
           }),
           'B');
       expect(
-          variantIdOf({
+          upcOf({
             'variants': [
-              {'varientId': 'A'},
-              {'variantId': 'B'}
+              {'upc': 'A'},
+              {'upc': 'B'}
             ]
           }),
           'A');
-      expect(variantIdOf({'id': 7}), '7');
-      expect(variantIdOf({'name': 'x'}), isNull);
+      expect(upcOf({'upc': 2000000000243}), '2000000000243');
+      expect(upcOf({'id': 7, 'name': 'x'}), isNull);
     });
 
     test('fills the first id placeholder, case-insensitively', () {
       expect(
-          fillVariantPlaceholder(
-              'products/{version}/variants/{VariantId}/x/{id}', 'a b'),
-          'products/{version}/variants/a%20b/x/{id}');
+          fillUpcPlaceholder(
+              'products/{version}/products/{Upc}/x/{id}', 'a b'),
+          'products/{version}/products/a%20b/x/{id}');
     });
   });
 
@@ -40,7 +40,7 @@ void main() {
             {
               'quantity': '2',
               'variant': {
-                'id': 'V1',
+                'upc': 'V1',
                 'unitSize': '500',
                 'unitType': 'g',
                 'finalPrice': '₹660',
@@ -50,7 +50,7 @@ void main() {
                 'product': {'productName': 'Kibble'},
               },
             },
-            {'variantId': 'V2', 'qty': 0, 'price': 10},
+            {'upc': 'V2', 'qty': 0, 'price': 10},
           ],
           'deliveryCharge': '₹40',
           'handlingFee': 0,
@@ -58,7 +58,7 @@ void main() {
         },
       });
       final line = cart.lines.single;
-      expect(line.variantId, 'V1');
+      expect(line.upc, 'V1');
       expect(line.quantity, 2);
       expect(line.name, 'Kibble');
       expect(line.size, '500 g');
@@ -78,7 +78,7 @@ void main() {
           {
             'cartItems': [
               {
-                'varientId': 'A',
+                'upc': 'A',
                 'count': 1,
                 'name': 'Toy',
                 'size': '1 pc',
@@ -92,7 +92,7 @@ void main() {
         ],
         'total': 104,
       });
-      expect(cart.lines.single.variantId, 'A');
+      expect(cart.lines.single.upc, 'A');
       expect(cart.lines.single.size, '1 pc');
       expect(cart.grandTotal, 104);
       expect(cart.charges.single.label, 'GST');
@@ -100,8 +100,8 @@ void main() {
 
     test('a bare list and duplicates', () {
       final cart = parseCart([
-        {'variantId': 'A', 'quantity': 1},
-        {'variantId': 'A', 'quantity': 1},
+        {'upc': 'A', 'quantity': 1},
+        {'upc': 'A', 'quantity': 1},
       ]);
       expect(cart.lines, hasLength(1));
       expect(cart.grandTotal, isNull);
@@ -125,7 +125,7 @@ void main() {
         },
       ],
       'rowLevelactions': [
-        {'action': 'view', 'dataApi': 'x/{variantId}', 'display': false},
+        {'action': 'view', 'dataApi': 'x/{upc}', 'display': false},
         {
           'action': 'add',
           'iconName': 'fa-cart-plus',
