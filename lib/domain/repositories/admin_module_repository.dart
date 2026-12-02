@@ -409,12 +409,17 @@ class AdminModuleData {
     required this.records,
     this.configuration,
     this.products,
+    this.tabletProducts,
   });
 
   final List<AdminModuleColumn> columns;
   final List<Map<String, dynamic>> records;
   final AdminModuleConfiguration? configuration;
   final List<AdminProduct>? products;
+
+  /// Product records from a module other than Product Management (e.g. the
+  /// Catalogue "Products" submenu). Shown as cards on tablets only.
+  final List<AdminProduct>? tabletProducts;
 }
 
 class AdminProduct {

@@ -15,7 +15,13 @@ class ProductGrid extends StatelessWidget {
     this.bottomPadding,
     this.itemHeight,
     this.maxWideCardWidth,
+    this.catalogLayout = false,
   });
+
+  /// Tablets and larger: the catalogue layout, 5 cards per row (fewer on
+  /// narrow tablets) with height following card width. Phones keep the
+  /// fixed 2-column grid.
+  final bool catalogLayout;
 
   /// Extra space below the last row (e.g. room for a floating button).
   final double? bottomPadding;
@@ -32,6 +38,25 @@ class ProductGrid extends StatelessWidget {
           final columns = width >= 1100 ? 4 : (isTablet ? 3 : 2);
           final padding = isTablet ? 24.0 : 16.0;
           const spacing = 12.0;
+          if (isTablet && catalogLayout) {
+            const gap = 16.0;
+            final count = width >= 900 ? 5 : (width >= 750 ? 4 : 3);
+            final cardWidth = (width - 2 * padding - (count - 1) * gap) / count;
+            return GridView.builder(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: EdgeInsets.fromLTRB(
+                  padding, padding, padding, bottomPadding ?? padding),
+              itemCount: itemCount,
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: count,
+                mainAxisSpacing: gap,
+                crossAxisSpacing: gap,
+                // Square-ish image area plus title, price and action rows.
+                mainAxisExtent: cardWidth + 170,
+              ),
+              itemBuilder: itemBuilder,
+            );
+          }
           final wideCardWidth = maxWideCardWidth;
           final gridWidth = isTablet && wideCardWidth != null
               ? math.min(
@@ -214,4 +239,238 @@ class ProductCard extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Tablet catalogue card: discount badge, large image, three-line title,
+/// size on the left with the struck-through MRP over the price on the right,
+/// and plain action icons at the bottom right.
+class CatalogProductCard extends StatelessWidget {
+  const CatalogProductCard({
+    super.key,
+    required this.product,
+    this.imageBytes,
+    this.onTap,
+    this.actions,
+  });
+
+  final Product product;
+  final Uint8List? imageBytes;
+  final VoidCallback? onTap;
+  final Widget? actions;
+
+  @override
+  Widget build(BuildContext context) {
+    final radius = BorderRadius.circular(14);
+    final price = _asNum(product.price);
+    final mrp = _asNum(product.mrp);
+    final off = price != null && mrp != null && mrp > 0 && price < mrp
+        ? ((mrp - price) * 100 / mrp).round()
+        : null;
+    return Material(
+      color: AppColors.card,
+      borderRadius: radius,
+      child: InkWell(
+        borderRadius: radius,
+        onTap: onTap,
+        child: Ink(
+          decoration: BoxDecoration(
+            color: AppColors.card,
+            borderRadius: radius,
+            border: Border.all(color: const Color(0xFFE6EAF0)),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.04),
+                blurRadius: 8,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      _CatalogImage(product: product, imageBytes: imageBytes),
+                      if (off != null && off > 0)
+                        Positioned(
+                          left: 0,
+                          top: 0,
+                          child: _DiscountBadge(percent: off),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+                SizedBox(
+                  height: 60,
+                  child: Text(
+                    product.cardTitle,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Color(0xFF1F2430),
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w500,
+                      height: 1.25,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                SizedBox(
+                  height: 42,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          product.unitLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Color(0xFF3A3F4B),
+                            fontSize: 14,
+                          ),
+                        ),
+                      ),
+                      Column(
+                        mainAxisSize: MainAxisSize.min,
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          if (off != null)
+                            Text(
+                              '₹${formatRupees(mrp!)}',
+                              style: const TextStyle(
+                                color: Color(0xFF9AA0AA),
+                                fontSize: 11.5,
+                                decoration: TextDecoration.lineThrough,
+                                decorationColor: Color(0xFF9AA0AA),
+                              ),
+                            ),
+                          if (product.price != null)
+                            Text(
+                              price == null
+                                  ? '₹${product.price}'
+                                  : '₹${formatRupees(price)}',
+                              style: const TextStyle(
+                                color: Color(0xFF1F2430),
+                                fontSize: 17,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                SizedBox(
+                  height: 44,
+                  child: actions == null
+                      ? null
+                      : Align(alignment: Alignment.centerRight, child: actions),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DiscountBadge extends StatelessWidget {
+  const _DiscountBadge({required this.percent});
+  final int percent;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+        decoration: BoxDecoration(
+          color: AppColors.primary,
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Text(
+          '$percent%\nOFF',
+          textAlign: TextAlign.center,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 11.5,
+            fontWeight: FontWeight.w800,
+            height: 1.1,
+          ),
+        ),
+      );
+}
+
+class _CatalogImage extends StatelessWidget {
+  const _CatalogImage({required this.product, this.imageBytes});
+  final Product product;
+  final Uint8List? imageBytes;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+        builder: (context, constraints) {
+          final decodeWidth =
+              (constraints.maxWidth * MediaQuery.devicePixelRatioOf(context))
+                  .round();
+          final placeholder = DecoratedBox(
+            decoration: BoxDecoration(
+              color: AppColors.imageBg,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: const Center(
+              child: Icon(Icons.pets_outlined,
+                  size: 40, semanticLabel: 'Product image unavailable'),
+            ),
+          );
+          final bytes = imageBytes;
+          final url = ApiConfig.resolveImageUrl(product.mainImage);
+          final ImageProvider<Object> provider;
+          if (bytes != null) {
+            provider = MemoryImage(bytes);
+          } else if (url != null) {
+            provider = NetworkImage(url);
+          } else {
+            return placeholder;
+          }
+          return Image(
+            image: ResizeImage.resizeIfNeeded(decodeWidth, null, provider),
+            gaplessPlayback: true,
+            filterQuality: FilterQuality.medium,
+            fit: BoxFit.contain,
+            semanticLabel: 'Product image',
+            errorBuilder: (_, __, ___) => placeholder,
+          );
+        },
+      );
+}
+
+num? _asNum(Object? v) => v is num
+    ? v
+    : num.tryParse('${v ?? ''}'.replaceAll(RegExp(r'[^0-9.]'), ''));
+
+/// Indian digit grouping: 4528 -> "4,528", 123456 -> "1,23,456".
+/// Whole amounts drop the decimals; others keep two.
+String formatRupees(num value) {
+  final whole = value == value.roundToDouble();
+  final fixed = whole ? value.round().toString() : value.toStringAsFixed(2);
+  final negative = fixed.startsWith('-');
+  final parts = (negative ? fixed.substring(1) : fixed).split('.');
+  var digits = parts.first;
+  var grouped = digits;
+  if (digits.length > 3) {
+    grouped = ',${digits.substring(digits.length - 3)}';
+    digits = digits.substring(0, digits.length - 3);
+    while (digits.length > 2) {
+      grouped = ',${digits.substring(digits.length - 2)}$grouped';
+      digits = digits.substring(0, digits.length - 2);
+    }
+    grouped = '$digits$grouped';
+  }
+  final decimals = parts.length > 1 ? '.${parts[1]}' : '';
+  return '${negative ? '-' : ''}$grouped$decimals';
 }

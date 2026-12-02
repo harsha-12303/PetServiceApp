@@ -237,43 +237,67 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
     }
     final products = data.products;
     if (products != null) {
-      return ProductGrid(
-        bottomPadding: _canCreate ? 96 : null,
-        itemCount: products.length,
-        itemBuilder: (context, index) {
-          final item = products[index];
-          final config = data.configuration;
-          final edit = config?.rowActions
-              .where((action) =>
-                  action.isEdit &&
-                  action.blueprintApi != null &&
-                  _canRunAction(action))
-              .firstOrNull;
-          return ProductCard(
-            product: item.product,
-            imageBytes: item.imageBytes,
-            onTap: config != null && edit != null && !_runningAction
-                ? () => _runRowAction(config, item.record, edit)
-                : null,
-            actions: config?.rowActions.isNotEmpty == true
-                ? SizedBox(
-                    width: double.infinity,
-                    child: LayoutBuilder(
-                      builder: (context, constraints) => Align(
-                        alignment: Alignment.centerRight,
-                        child: _rowActions(
-                          config,
-                          item.record,
-                          availableWidth: constraints.maxWidth,
-                        ),
-                      ),
-                    ),
-                  )
-                : null,
-          );
-        },
+      // Same breakpoint as ProductGrid: tablets and larger get the catalogue
+      // cards, phones keep the original ones.
+      return LayoutBuilder(
+        builder: (context, constraints) => constraints.maxWidth >= 600
+            ? _catalogGrid(data, products)
+            : _phoneProductGrid(data, products),
       );
     }
+    final tabletProducts = data.tabletProducts;
+    if (tabletProducts != null) {
+      // Product records outside Product Management: catalogue cards on
+      // tablets only; phones keep the record list.
+      return LayoutBuilder(
+        builder: (context, constraints) => constraints.maxWidth >= 600
+            ? _catalogGrid(data, tabletProducts)
+            : _nonProductRecords(data),
+      );
+    }
+    return _nonProductRecords(data);
+  }
+
+  Widget _phoneProductGrid(AdminModuleData data, List<AdminProduct> products) {
+    return ProductGrid(
+      bottomPadding: _canCreate ? 96 : null,
+      itemCount: products.length,
+      itemBuilder: (context, index) {
+        final item = products[index];
+        final config = data.configuration;
+        final edit = config?.rowActions
+            .where((action) =>
+                action.isEdit &&
+                action.blueprintApi != null &&
+                _canRunAction(action))
+            .firstOrNull;
+        return ProductCard(
+          product: item.product,
+          imageBytes: item.imageBytes,
+          onTap: config != null && edit != null && !_runningAction
+              ? () => _runRowAction(config, item.record, edit)
+              : null,
+          actions: config?.rowActions.isNotEmpty == true
+              ? SizedBox(
+                  width: double.infinity,
+                  child: LayoutBuilder(
+                    builder: (context, constraints) => Align(
+                      alignment: Alignment.centerRight,
+                      child: _rowActions(
+                        config,
+                        item.record,
+                        availableWidth: constraints.maxWidth,
+                      ),
+                    ),
+                  ),
+                )
+              : null,
+        );
+      },
+    );
+  }
+
+  Widget _nonProductRecords(AdminModuleData data) {
     final isWide = MediaQuery.sizeOf(context).width >= 600;
     final columns = data.columns
         .where((column) => isWide || column.showOnMobile)
@@ -292,6 +316,35 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
       cell: _cell,
       textOf: (record, column) => _displayValue(record, column.field),
       actions: (record) => _rowActions(data.configuration, record),
+    );
+  }
+
+  /// Tablets and larger: the catalogue card layout.
+  Widget _catalogGrid(AdminModuleData data, List<AdminProduct> products) {
+    final config = data.configuration;
+    final edit = config?.rowActions
+        .where((action) =>
+            action.isEdit &&
+            action.blueprintApi != null &&
+            _canRunAction(action))
+        .firstOrNull;
+    return ProductGrid(
+      bottomPadding: _canCreate ? 96 : null,
+      catalogLayout: true,
+      itemCount: products.length,
+      itemBuilder: (context, index) {
+        final item = products[index];
+        return CatalogProductCard(
+          product: item.product,
+          imageBytes: item.imageBytes,
+          onTap: config != null && edit != null && !_runningAction
+              ? () => _runRowAction(config, item.record, edit)
+              : null,
+          actions: config?.rowActions.isNotEmpty == true
+              ? _rowActions(config, item.record, plain: true)
+              : null,
+        );
+      },
     );
   }
 
@@ -400,6 +453,7 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
     AdminModuleConfiguration? config,
     Map<String, dynamic> record, {
     double? availableWidth,
+    bool plain = false,
   }) {
     if (config == null) return const SizedBox.shrink();
     final actions = config.rowActions.toList(growable: false);
@@ -429,9 +483,11 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
           iconSize: 20,
           visualDensity: VisualDensity.compact,
           style: IconButton.styleFrom(
-            backgroundColor: action.isDelete
-                ? const Color(0xFFFDECEA)
-                : AppColors.primaryTint,
+            backgroundColor: plain
+                ? Colors.transparent
+                : action.isDelete
+                    ? const Color(0xFFFDECEA)
+                    : AppColors.primaryTint,
             foregroundColor:
                 action.isDelete ? const Color(0xFFC0392B) : AppColors.primary,
             shape:
@@ -443,7 +499,7 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
                 : action.isView
                     ? Icons.visibility_outlined
                     : action.isEdit || action.blueprintApi != null
-                        ? Icons.edit_rounded
+                        ? (plain ? Icons.edit_outlined : Icons.edit_rounded)
                         : Icons.play_arrow_rounded,
           ),
           onPressed: _runningAction || !_canRunAction(action)
@@ -499,13 +555,12 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
       Map<String, dynamic> record) async {
     final raw = record['variants'];
     final variants = raw is List
-        ? raw.whereType<Map>().where((variant) =>
-            variant['upc']?.toString().trim().isNotEmpty == true)
+        ? raw.whereType<Map>().where(
+            (variant) => variant['upc']?.toString().trim().isNotEmpty == true)
         : const <Map>[];
     if (variants.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text('No UPC is available for this action.')),
+        const SnackBar(content: Text('No UPC is available for this action.')),
       );
       return null;
     }

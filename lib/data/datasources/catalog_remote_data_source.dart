@@ -32,8 +32,7 @@ class CatalogRemoteDataSource {
     if (upc != null) {
       // Products and cart lines are keyed by UPC.
       value = value.replaceAll(
-          RegExp(r'\{(upc|recordId|id)\}',
-              caseSensitive: false),
+          RegExp(r'\{(upc|recordId|id)\}', caseSensitive: false),
           Uri.encodeComponent(upc));
     }
     final parsed = Uri.tryParse(value);
