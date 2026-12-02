@@ -24,6 +24,20 @@ class CatalogRemoteDataSource {
     return path is String && path.trim().isNotEmpty ? path : null;
   }
 
+  /// dataApi of a header action that mentions "cart" in its name, label or
+  /// icon (e.g. `"iconName": "fa-shopping-cart"`).
+  String? _headerCartDataApi() {
+    for (final action in _configuration?.actions ?? const <Map>[]) {
+      final mentionsCart = ['action', 'displayName', 'iconName', 'iconToolTip']
+          .any((key) => '${action[key] ?? ''}'.toLowerCase().contains('cart'));
+      final path = action['dataApi'];
+      if (mentionsCart && path is String && path.trim().isNotEmpty) {
+        return path;
+      }
+    }
+    return null;
+  }
+
   Uri _endpoint(String? path, String fallback, {String? upc}) {
     final base = Uri.parse(ApiConfig.baseUrl);
     var value = (path ?? fallback)
@@ -196,7 +210,8 @@ class CatalogRemoteDataSource {
   }) async {
     final uri = _endpoint(
       _actionEndpoint('removeFromCart', 'deleteApi'),
-      '/orders/platform/{version}/api/cart/{upc}',
+      // Removes the whole line; {recordId} is the item's UPC.
+      '/orders/api/storecart/{recordId}',
       upc: upc,
     );
     final response = await _request('DELETE', uri, bearerToken);
@@ -215,7 +230,7 @@ class CatalogRemoteDataSource {
 
   Future<List<dynamic>> getCartItems(String bearerToken) async {
     final uri = _endpoint(
-      _actionEndpoint('cart', 'dataApi', row: false),
+      _actionEndpoint('cart', 'dataApi', row: false) ?? _headerCartDataApi(),
       '/orders/platform/{version}/api/cart',
     );
     final response = await _request('GET', uri, bearerToken);

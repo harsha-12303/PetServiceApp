@@ -157,6 +157,12 @@ class PetWorkHomeScreen extends StatelessWidget {
             record,
             rowAction: action,
           ),
+          bearerToken: session.tokens.bearerToken,
+          cartCatalogFor: switch (catalogRepository) {
+            final ConfigurableOrderCatalog catalog => catalog.forModule,
+            _ => null,
+          },
+          cartQuantityStore: cartQuantityStore,
         ),
       ));
     }

@@ -16,7 +16,15 @@ class ProductGrid extends StatelessWidget {
     this.itemHeight,
     this.maxWideCardWidth,
     this.catalogLayout = false,
+    this.catalogOnPhones = false,
+    this.catalogExtent,
   });
+
+  /// Use the catalogue layout on phones too (2 per row).
+  final bool catalogOnPhones;
+
+  /// Card height for a given card width in the catalogue layout.
+  final double Function(double cardWidth)? catalogExtent;
 
   /// Tablets and larger: the catalogue layout, 5 cards per row (fewer on
   /// narrow tablets) with height following card width. Phones keep the
@@ -38,9 +46,13 @@ class ProductGrid extends StatelessWidget {
           final columns = width >= 1100 ? 4 : (isTablet ? 3 : 2);
           final padding = isTablet ? 24.0 : 16.0;
           const spacing = 12.0;
-          if (isTablet && catalogLayout) {
-            const gap = 16.0;
-            final count = width >= 900 ? 5 : (width >= 750 ? 4 : 3);
+          if (catalogLayout && (isTablet || catalogOnPhones)) {
+            final gap = isTablet ? 16.0 : 12.0;
+            final count = !isTablet
+                ? 2
+                : width >= 900
+                    ? 5
+                    : (width >= 750 ? 4 : 3);
             final cardWidth = (width - 2 * padding - (count - 1) * gap) / count;
             return GridView.builder(
               physics: const AlwaysScrollableScrollPhysics(),
@@ -52,7 +64,8 @@ class ProductGrid extends StatelessWidget {
                 mainAxisSpacing: gap,
                 crossAxisSpacing: gap,
                 // Square-ish image area plus title, price and action rows.
-                mainAxisExtent: cardWidth + 170,
+                mainAxisExtent:
+                    catalogExtent?.call(cardWidth) ?? cardWidth + 170,
               ),
               itemBuilder: itemBuilder,
             );
@@ -241,9 +254,13 @@ class ProductCard extends StatelessWidget {
   }
 }
 
-/// Tablet catalogue card: discount badge, large image, three-line title,
-/// size on the left with the struck-through MRP over the price on the right,
-/// and plain action icons at the bottom right.
+/// Catalogue card: discount badge, large image, title, size on the left with
+/// the struck-through MRP over the price on the right, and actions at the
+/// bottom right.
+///
+/// With no overrides it shows [product]'s own fields. [BlueprintProductCard]
+/// passes [title], [meta], [sizeLabel], [footer] and the prices
+/// ([overridePrices]) so only the blueprint's columns appear.
 class CatalogProductCard extends StatelessWidget {
   const CatalogProductCard({
     super.key,
@@ -251,18 +268,44 @@ class CatalogProductCard extends StatelessWidget {
     this.imageBytes,
     this.onTap,
     this.actions,
+    this.showImage = true,
+    this.title,
+    this.meta,
+    this.sizeLabel,
+    this.footer,
+    this.overridePrices = false,
+    this.priceValue,
+    this.mrpValue,
   });
 
   final Product product;
   final Uint8List? imageBytes;
   final VoidCallback? onTap;
   final Widget? actions;
+  final bool showImage;
+  final String? title;
+
+  /// Muted description line under the title (e.g. "Veg Dog Food · Pedigree").
+  final String? meta;
+  final String? sizeLabel;
+
+  /// Left side of the bottom row, next to [actions] (e.g. "In Store: 3").
+  final Widget? footer;
+  final bool overridePrices;
+  final num? priceValue;
+  final num? mrpValue;
+
+  /// Fixed height of everything below the image, for a card [width] wide;
+  /// grids add the image height to this.
+  static double textHeight(double width, {bool withMeta = false}) =>
+      18 + 12 + (width < 200 ? 40 : 60) + (withMeta ? 38 : 0) + 6 + 42 + 44;
 
   @override
   Widget build(BuildContext context) {
     final radius = BorderRadius.circular(14);
-    final price = _asNum(product.price);
-    final mrp = _asNum(product.mrp);
+    final price = overridePrices ? priceValue : _asNum(product.price);
+    final mrp = overridePrices ? mrpValue : _asNum(product.mrp);
+    final rawPrice = overridePrices ? priceValue : product.price;
     final off = price != null && mrp != null && mrp > 0 && price < mrp
         ? ((mrp - price) * 100 / mrp).round()
         : null;
@@ -287,94 +330,117 @@ class CatalogProductCard extends StatelessWidget {
           ),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      _CatalogImage(product: product, imageBytes: imageBytes),
-                      if (off != null && off > 0)
-                        Positioned(
-                          left: 0,
-                          top: 0,
-                          child: _DiscountBadge(percent: off),
-                        ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 14),
-                SizedBox(
-                  height: 60,
-                  child: Text(
-                    product.cardTitle,
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Color(0xFF1F2430),
-                      fontSize: 15.5,
-                      fontWeight: FontWeight.w500,
-                      height: 1.25,
+            child: LayoutBuilder(builder: (context, constraints) {
+              final narrow = constraints.maxWidth + 24 < 200;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        if (showImage)
+                          _CatalogImage(
+                              product: product, imageBytes: imageBytes),
+                        if (off != null && off > 0)
+                          Positioned(
+                            left: 0,
+                            top: 0,
+                            child: _DiscountBadge(percent: off),
+                          ),
+                      ],
                     ),
                   ),
-                ),
-                const SizedBox(height: 6),
-                SizedBox(
-                  height: 42,
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Expanded(
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    height: narrow ? 40 : 60,
+                    child: Text(
+                      title ?? product.cardTitle,
+                      maxLines: narrow ? 2 : 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: const Color(0xFF1F2430),
+                        fontSize: narrow ? 14 : 15.5,
+                        fontWeight: FontWeight.w500,
+                        height: 1.25,
+                      ),
+                    ),
+                  ),
+                  if (meta != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: SizedBox(
+                        height: 34,
                         child: Text(
-                          product.unitLabel,
-                          maxLines: 1,
+                          meta!,
+                          maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
-                            color: Color(0xFF3A3F4B),
-                            fontSize: 14,
+                            color: Color(0xFF6B7280),
+                            fontSize: 12.5,
+                            height: 1.3,
                           ),
                         ),
                       ),
-                      Column(
-                        mainAxisSize: MainAxisSize.min,
-                        mainAxisAlignment: MainAxisAlignment.end,
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          if (off != null)
-                            Text(
-                              '₹${formatRupees(mrp!)}',
-                              style: const TextStyle(
-                                color: Color(0xFF9AA0AA),
-                                fontSize: 11.5,
-                                decoration: TextDecoration.lineThrough,
-                                decorationColor: Color(0xFF9AA0AA),
-                              ),
+                    ),
+                  const SizedBox(height: 6),
+                  SizedBox(
+                    height: 42,
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            sizeLabel ?? product.unitLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Color(0xFF3A3F4B),
+                              fontSize: 14,
                             ),
-                          if (product.price != null)
-                            Text(
-                              price == null
-                                  ? '₹${product.price}'
-                                  : '₹${formatRupees(price)}',
-                              style: const TextStyle(
-                                color: Color(0xFF1F2430),
-                                fontSize: 17,
-                                fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        Column(
+                          mainAxisSize: MainAxisSize.min,
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            if (off != null)
+                              Text(
+                                '₹${formatRupees(mrp!)}',
+                                style: const TextStyle(
+                                  color: Color(0xFF9AA0AA),
+                                  fontSize: 11.5,
+                                  decoration: TextDecoration.lineThrough,
+                                  decorationColor: Color(0xFF9AA0AA),
+                                ),
                               ),
-                            ),
-                        ],
-                      ),
-                    ],
+                            if (rawPrice != null)
+                              Text(
+                                price == null
+                                    ? '₹$rawPrice'
+                                    : '₹${formatRupees(price)}',
+                                style: TextStyle(
+                                  color: const Color(0xFF1F2430),
+                                  fontSize: narrow ? 15.5 : 17,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-                SizedBox(
-                  height: 44,
-                  child: actions == null
-                      ? null
-                      : Align(alignment: Alignment.centerRight, child: actions),
-                ),
-              ],
-            ),
+                  SizedBox(
+                    height: 44,
+                    child: Row(children: [
+                      Expanded(child: footer ?? const SizedBox.shrink()),
+                      if (actions != null) actions!,
+                    ]),
+                  ),
+                ],
+              );
+            }),
           ),
         ),
       ),

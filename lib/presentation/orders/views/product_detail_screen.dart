@@ -78,7 +78,35 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     if (mounted) setState(() {});
   }
 
-  Product get _loaded => _viewModel.product ?? widget.product;
+  /// The loaded details, with anything they leave out taken from the
+  /// product that was tapped (so price, size and image never go blank).
+  Product get _loaded {
+    final loaded = _viewModel.product;
+    final base = widget.product;
+    if (loaded == null) return base;
+    String? pick(String? a, String? b) =>
+        a != null && a.trim().isNotEmpty ? a : b;
+    final hasName = loaded.name.trim().isNotEmpty &&
+        loaded.name != 'Unnamed product';
+    return Product(
+      name: hasName ? loaded.name : base.name,
+      upc: pick(loaded.upc, base.upc),
+      mainImage: pick(loaded.mainImage, base.mainImage),
+      imageUrls: loaded.imageUrls.isNotEmpty ? loaded.imageUrls : base.imageUrls,
+      description: pick(loaded.description, base.description),
+      category: pick(loaded.category, base.category),
+      brand: pick(loaded.brand, base.brand),
+      flavour: pick(loaded.flavour, base.flavour),
+      breedSize: pick(loaded.breedSize, base.breedSize),
+      petType: pick(loaded.petType, base.petType),
+      lifeStage: pick(loaded.lifeStage, base.lifeStage),
+      unitSize: pick(loaded.unitSize, base.unitSize),
+      unitType: pick(loaded.unitType, base.unitType),
+      price: loaded.price ?? base.price,
+      mrp: loaded.mrp ?? base.mrp,
+      variants: loaded.variants.isNotEmpty ? loaded.variants : base.variants,
+    );
+  }
 
   List<ProductVariant> get _variants => _loaded.variants
       .where((v) => v.upc?.isNotEmpty == true)
@@ -173,11 +201,12 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
       appBar: AppBar(
         title: const Text('Product Details'),
         actions: [
-          IconButton(
-            tooltip: 'Search products',
-            onPressed: widget.onSearchRequested,
-            icon: const Icon(Icons.search_rounded),
-          ),
+          if (widget.onSearchRequested != null)
+            IconButton(
+              tooltip: 'Search products',
+              onPressed: widget.onSearchRequested,
+              icon: const Icon(Icons.search_rounded),
+            ),
           TextButton.icon(
             onPressed: _openCart,
             icon: const Icon(Icons.shopping_cart_outlined),

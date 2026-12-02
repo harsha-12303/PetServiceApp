@@ -190,15 +190,34 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
                 ),
             ]
           : null,
-      tabletProducts: !isProductManagement &&
+      catalogProducts: !isProductManagement &&
               records.isNotEmpty &&
-              records.every((record) => record['productName'] != null)
+              records.every((record) => record['productName'] != null) &&
+              _looksLikeCatalog(config, columns)
           ? [
               for (final record in records)
                 _adminProduct(record, columns, null),
             ]
           : null,
     );
+  }
+
+  /// A product catalogue (shown as product cards) rather than another list
+  /// that happens to name products (e.g. stock levels): it has cart actions,
+  /// or both an image and a price column.
+  static bool _looksLikeCatalog(
+    AdminModuleConfiguration config,
+    List<AdminModuleColumn> columns,
+  ) {
+    bool mentionsCart(Map action) => ['action', 'displayName', 'iconName']
+        .any((key) => '${action[key] ?? ''}'.toLowerCase().contains('cart'));
+    final hasCart = config.actions.any(mentionsCart) ||
+        config.rowAction('addToCart', includeHidden: true) != null;
+    final hasImage = columns.any((column) => column.isImage);
+    final hasPrice = columns.any((column) =>
+        const {'finalPrice', 'price', 'mrpPrice', 'sellingPrice'}
+            .contains(column.field));
+    return hasCart || (hasImage && hasPrice);
   }
 
   AdminProduct _adminProduct(
@@ -356,7 +375,10 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
   }) async {
     final blueprint = await _readSearchBlueprint(bearerToken, item, parentCode);
     if (blueprint == null) return null;
-    final form = blueprint['searchForm'];
+    final form = blueprint['searchForm'] ??
+        blueprint['searchFields'] ??
+        blueprint['searchFilters'] ??
+        blueprint['filters'];
     if (form is! List) {
       throw const AppException('The server returned invalid search filters.');
     }
@@ -457,8 +479,16 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
       visibilityCriteria: criteria,
       // Only `quickSearchFilter: true` is inline; everything else (including
       // fields the backend adds later) goes in the Filters box.
-      quickSearch: entry['quickSearchFilter'] == true ||
-          entry['quickSearchFilter']?.toString().toLowerCase() == 'true',
+      quickSearch: [entry['quickSearchFilter'], entry['quickSearch']]
+          .any((v) => v == true || v?.toString().toLowerCase() == 'true'),
+      kind: fieldType.contains('date')
+          ? SearchFieldKind.date
+          : fieldType.contains('number') ||
+                  fieldType.contains('numeric') ||
+                  fieldType.contains('integer') ||
+                  fieldType.contains('decimal')
+              ? SearchFieldKind.number
+              : SearchFieldKind.text,
       minLength: int.tryParse('${_formRules(entry)['minSize'] ?? ''}') ?? 1,
     );
   }

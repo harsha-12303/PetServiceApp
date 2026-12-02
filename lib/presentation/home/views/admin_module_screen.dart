@@ -8,8 +8,17 @@ import '../../../core/errors/app_exception.dart';
 import '../../../core/network/api_config.dart';
 import '../../../domain/entities/models.dart';
 import '../../../domain/repositories/admin_module_repository.dart';
-import '../../shared/widgets/product_card.dart';
+import '../../../domain/repositories/cart_quantity_store.dart';
+import '../../../domain/repositories/catalog_repository.dart';
+import '../../../domain/usecases/add_to_cart_use_case.dart';
+import '../../../domain/usecases/get_cart_items_use_case.dart';
+import '../../orders/viewmodels/cart_view_model.dart';
+import '../../orders/views/cart_screen.dart';
+import '../../orders/views/product_detail_screen.dart';
+import '../../shared/widgets/blueprint_product_card.dart';
 import '../../shared/widgets/blueprint_search_bar.dart';
+import '../../shared/widgets/product_card.dart';
+import '../../shared/widgets/product_cart_action.dart';
 import 'module_record_screen.dart';
 import 'record_views.dart';
 
@@ -26,6 +35,9 @@ class AdminModuleScreen extends StatefulWidget {
     this.loadRowForm,
     this.runRowAction,
     this.loadRecordDetails,
+    this.bearerToken,
+    this.cartCatalogFor,
+    this.cartQuantityStore,
   });
 
   final MenuItem item;
@@ -60,6 +72,12 @@ class AdminModuleScreen extends StatefulWidget {
     AdminRowAction,
   )? loadRecordDetails;
 
+  /// Cart support, used when the blueprint has an `addToCart` row action
+  /// (its createApi) and/or a header `Cart` action (its dataApi).
+  final String? bearerToken;
+  final CatalogRepository Function(AdminModuleConfiguration)? cartCatalogFor;
+  final CartQuantityStore? cartQuantityStore;
+
   @override
   State<AdminModuleScreen> createState() => _AdminModuleScreenState();
 }
@@ -81,6 +99,10 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
 
   /// Bumped on refresh so the search bar reloads its blueprint too.
   int _refreshCount = 0;
+
+  /// The blueprint's cart, once a configuration with cart actions loads.
+  CartViewModel? _cart;
+  CatalogRepository? _cartCatalog;
 
   bool get _canSearch =>
       (widget.loadFiltered != null || widget.loadPage != null) &&
@@ -106,14 +128,105 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
 
   @override
   void dispose() {
+    _cart?.removeListener(_onCartChanged);
     _headerSearch.dispose();
     super.dispose();
+  }
+
+  void _onCartChanged() {
+    if (mounted) setState(() {});
+  }
+
+  static bool _hasCartActions(AdminModuleConfiguration config) =>
+      config.rowAction('addToCart') != null ||
+      _cartHeaderAction(config) != null;
+
+  /// The blueprint's header cart action: named "Cart", or whose label, icon
+  /// or dataApi mentions a cart (e.g. `fa-shopping-cart`).
+  static Map<String, dynamic>? _cartHeaderAction(
+          AdminModuleConfiguration? config) =>
+      config?.action('cart') ??
+      config?.actions
+          .where((action) => ['action', 'displayName', 'iconName', 'dataApi']
+              .any((key) =>
+                  action[key]?.toString().toLowerCase().contains('cart') ==
+                  true))
+          .firstOrNull;
+
+  /// Opens the shop-style product page (gallery, price, pack sizes, details
+  /// and add-to-cart), loading the product through the blueprint's view
+  /// action with the cart's module catalog.
+  Future<void> _openProductPage(AdminProduct item) async {
+    final catalog = _cartCatalog;
+    final token = widget.bearerToken;
+    if (catalog == null || token == null) return;
+    await Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => ProductDetailScreen(
+        product: item.product,
+        bearerToken: token,
+        catalogRepository: catalog,
+        cartViewModel: _cart,
+      ),
+    ));
+  }
+
+  /// Builds the cart from the blueprint's cart endpoints the first time a
+  /// configuration with cart actions arrives, and loads it.
+  void _ensureCart(AdminModuleConfiguration? config) {
+    final token = widget.bearerToken;
+    final catalogFor = widget.cartCatalogFor;
+    if (_cart != null ||
+        config == null ||
+        token == null ||
+        catalogFor == null ||
+        !_hasCartActions(config)) {
+      return;
+    }
+    final catalog = catalogFor(config);
+    final cart = CartViewModel(
+      GetCartItemsUseCase(catalog),
+      AddToCartUseCase(catalog),
+      RemoveFromCartUseCase(catalog),
+      quantityStore: widget.cartQuantityStore,
+    )..addListener(_onCartChanged);
+    _cartCatalog = catalog;
+    _cart = cart;
+    cart.load(token);
+    _onCartChanged();
+  }
+
+  Future<void> _changeCartQuantity(Product product, int quantity) async {
+    final cart = _cart;
+    final token = widget.bearerToken;
+    if (cart == null || token == null) return;
+    final error = await cart.changeQuantity(
+      bearerToken: token,
+      item: CartItem(product: product, quantity: cart.quantityFor(product.upc)),
+      quantity: quantity,
+    );
+    if (!mounted || error == null) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
+  }
+
+  Future<void> _openCart() async {
+    final cart = _cart;
+    final catalog = _cartCatalog;
+    final token = widget.bearerToken;
+    if (cart == null || catalog == null || token == null) return;
+    await Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => CartScreen(
+        bearerToken: token,
+        catalogRepository: catalog,
+        cartViewModel: cart,
+      ),
+    ));
   }
 
   Future<AdminModuleData> _remember(Future<AdminModuleData> data) {
     final unfiltered = _filters.isEmpty;
     return data.then((value) {
       _configuration = value.configuration ?? _configuration;
+      _ensureCart(_configuration);
       if (unfiltered) _unfiltered = value;
       return value;
     });
@@ -245,15 +358,11 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
             : _phoneProductGrid(data, products),
       );
     }
-    final tabletProducts = data.tabletProducts;
-    if (tabletProducts != null) {
-      // Product records outside Product Management: catalogue cards on
-      // tablets only; phones keep the record list.
-      return LayoutBuilder(
-        builder: (context, constraints) => constraints.maxWidth >= 600
-            ? _catalogGrid(data, tabletProducts)
-            : _nonProductRecords(data),
-      );
+    final catalogProducts = data.catalogProducts;
+    if (catalogProducts != null) {
+      // Product records outside Product Management: cards built from the
+      // blueprint's dataGrid, on phones and tablets.
+      return _blueprintProductGrid(data, catalogProducts);
     }
     return _nonProductRecords(data);
   }
@@ -348,9 +457,128 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
     );
   }
 
-  List<Widget> _appBarActions() => [
-        if (_canSearch) HeaderSearchButton(controller: _headerSearch),
-      ];
+  /// Cards showing exactly the blueprint's columns: `display: false` ones are
+  /// already dropped, and `mobileDisplay: false` ones are hidden on phones.
+  /// Tapping a card runs its edit action, else the (usually hidden) view one.
+  Widget _blueprintProductGrid(
+      AdminModuleData data, List<AdminProduct> products) {
+    final config = data.configuration;
+    final viewDefinition = config?.rowAction('view', includeHidden: true);
+    final open = config?.rowActions
+            .where((action) =>
+                action.isEdit &&
+                action.blueprintApi != null &&
+                _canRunAction(action))
+            .firstOrNull ??
+        (viewDefinition == null ? null : AdminRowAction(viewDefinition));
+    return LayoutBuilder(builder: (context, constraints) {
+      final isWide = constraints.maxWidth >= 600;
+      final columns = data.columns
+          .where((column) => isWide || column.showOnMobile)
+          .toList(growable: false);
+      return ProductGrid(
+        bottomPadding: _canCreate ? 96 : null,
+        catalogLayout: true,
+        catalogOnPhones: true,
+        catalogExtent: (width) =>
+            (width - 24) * 0.85 +
+            CatalogProductCard.textHeight(width, withMeta: true),
+        itemCount: products.length,
+        itemBuilder: (context, index) {
+          final item = products[index];
+          return BlueprintProductCard(
+            item: item,
+            columns: columns,
+            onTap: _cartCatalog != null &&
+                    viewDefinition != null &&
+                    item.product.upc != null
+                ? () => _openProductPage(item)
+                : config != null &&
+                        open != null &&
+                        _canRunAction(open) &&
+                        !_runningAction
+                    ? () => _runRowAction(config, item.record, open)
+                    : null,
+            actions: config?.rowActions.isNotEmpty == true
+                ? _cardActions(config!, item)
+                : null,
+          );
+        },
+      );
+    });
+  }
+
+  /// Row actions as the blueprint names them: a labelled button (e.g.
+  /// "Add +"), or a plain icon for edit / delete.
+  Widget _cardActions(AdminModuleConfiguration config, AdminProduct item) {
+    final record = item.record;
+    final actions = config.rowActions.toList(growable: false);
+    final cart = _cart;
+    final upc = item.product.upc;
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      for (final action in actions)
+        if (action.name == 'addtocart' && cart != null)
+          ProductCartAction(
+            label: action.label,
+            quantity: cart.quantityFor(upc),
+            isUpdating: cart.isUpdating(upc) || cart.isLoading,
+            onAdd: () => _changeCartQuantity(item.product, 1),
+            onIncrease: () =>
+                _changeCartQuantity(item.product, cart.quantityFor(upc) + 1),
+            onDecrease: () =>
+                _changeCartQuantity(item.product, cart.quantityFor(upc) - 1),
+          )
+        else if (action.isDelete || action.isEdit)
+          IconButton(
+            tooltip: action.label,
+            iconSize: 20,
+            visualDensity: VisualDensity.compact,
+            color:
+                action.isDelete ? const Color(0xFFC0392B) : AppColors.primary,
+            icon: Icon(action.isDelete
+                ? Icons.delete_outline_rounded
+                : Icons.edit_outlined),
+            onPressed: _runningAction || !_canRunAction(action)
+                ? null
+                : () => _runRowAction(config, record, action),
+          )
+        else
+          FilledButton.tonal(
+            style: FilledButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              minimumSize: const Size(0, 34),
+              textStyle:
+                  const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+            ),
+            onPressed: _runningAction || !_canRunAction(action)
+                ? null
+                : () => _runRowAction(config, record, action),
+            child: Text(action.label),
+          ),
+    ]);
+  }
+
+  List<Widget> _appBarActions() {
+    final cart = _cart;
+    final cartAction = _cartHeaderAction(_configuration);
+    final label = cartAction?['displayName']?.toString().trim();
+    return [
+      if (_canSearch) HeaderSearchButton(controller: _headerSearch),
+      if (cart != null && cartAction != null) ...[
+        TextButton.icon(
+          onPressed: _openCart,
+          icon: const Icon(Icons.shopping_cart_outlined),
+          label: Text('${label == null || label.isEmpty ? 'Cart' : label}'
+              '${cart.itemCount > 0 ? ' (${cart.itemCount})' : ''}'),
+          style: TextButton.styleFrom(
+              foregroundColor: Theme.of(context).appBarTheme.foregroundColor ??
+                  AppColors.text),
+        ),
+        const SizedBox(width: 8),
+      ],
+    ];
+  }
 
   bool get _canCreate =>
       widget.loadCreateForm != null && widget.createRecord != null;
