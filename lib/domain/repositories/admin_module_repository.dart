@@ -222,6 +222,10 @@ class AdminModuleConfiguration {
   final String? searchApi;
   final String? createApi;
 
+  bool get usesTableLayout =>
+      blueprint['defaultDisplayMode']?.toString().trim().toLowerCase() ==
+      'table';
+
   Map<String, dynamic>? action(String name) => actions
       .where((action) =>
           action['action']?.toString().trim().toLowerCase() ==

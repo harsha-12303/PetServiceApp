@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../../core/constants/app_colors.dart';
+import '../../../core/errors/app_exception.dart';
 import '../../../core/network/api_config.dart';
 import '../../../domain/entities/models.dart';
 import '../../../domain/repositories/catalog_repository.dart';
@@ -28,12 +30,8 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   final _formKey = GlobalKey<FormState>();
   final _name = TextEditingController();
   final _phone = TextEditingController();
-  final _street = TextEditingController();
-  final _landmark = TextEditingController();
-  final _city = TextEditingController();
-  final _state = TextEditingController();
-  final _pincode = TextEditingController();
-  String _addressType = 'Home';
+  bool _placingOrder = false;
+  bool _orderPlaced = false;
 
   @override
   void initState() {
@@ -51,17 +49,8 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   @override
   void dispose() {
     _cart.removeListener(_refresh);
-    for (final controller in [
-      _name,
-      _phone,
-      _street,
-      _landmark,
-      _city,
-      _state,
-      _pincode,
-    ]) {
-      controller.dispose();
-    }
+    _name.dispose();
+    _phone.dispose();
     super.dispose();
   }
 
@@ -70,6 +59,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   }
 
   Future<void> _changeQuantity(CartItem item, int quantity) async {
+    if (_placingOrder) return;
     final error = await _cart.changeQuantity(
       bearerToken: widget.bearerToken,
       item: item,
@@ -79,11 +69,38 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
   }
 
-  void _saveAddress() {
-    if (!_formKey.currentState!.validate()) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Address saved for this checkout.')),
-    );
+  Future<void> _placeOrder() async {
+    if (_placingOrder ||
+        _orderPlaced ||
+        _cart.items.isEmpty ||
+        _cart.updatingUpcs.isNotEmpty ||
+        _formKey.currentState?.validate() != true) {
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    final catalog = widget.catalogRepository;
+    setState(() => _placingOrder = true);
+    try {
+      if (catalog is! StoreCheckout) {
+        throw const AppException('Checkout is unavailable.');
+      }
+      await (catalog as StoreCheckout).placeOrder(
+        bearerToken: widget.bearerToken,
+        name: _name.text.trim(),
+        mobileNumber: _phone.text.trim(),
+      );
+      if (mounted) setState(() => _orderPlaced = true);
+    } on Exception catch (error) {
+      if (!mounted) return;
+      final message = error is AppException
+          ? error.message
+          : 'Could not place the order. Check your connection and try again.';
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    } finally {
+      if (mounted) setState(() => _placingOrder = false);
+    }
+    if (_orderPlaced) await _cart.load(widget.bearerToken);
   }
 
   /// Horizontal padding that centres content on tablets; null on phones.
@@ -95,24 +112,17 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     return gutter < 24 ? 24 : gutter;
   }
 
-  Widget _addressPanel({required bool tablet}) => _AddressPanel(
+  Widget _customerPanel({required bool tablet}) => _CustomerDetailsPanel(
         tablet: tablet,
         formKey: _formKey,
-        addressType: _addressType,
-        onAddressTypeChanged: (value) => setState(() => _addressType = value),
         name: _name,
         phone: _phone,
-        street: _street,
-        landmark: _landmark,
-        city: _city,
-        state: _state,
-        pincode: _pincode,
-        onSave: _saveAddress,
+        enabled: !_placingOrder,
       );
 
   Widget _orderItemsPanel() => _OrderItemsPanel(
         items: _cart.items,
-        isUpdating: _cart.isUpdating,
+        isUpdating: (upc) => _placingOrder || _cart.isUpdating(upc),
         onIncrease: (item) => _changeQuantity(item, item.quantity + 1),
         onDecrease: (item) => _changeQuantity(item, item.quantity - 1),
       );
@@ -126,7 +136,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           return ListView(
             padding: const EdgeInsets.fromLTRB(12, 14, 12, 20),
             children: [
-              _addressPanel(tablet: false),
+              _customerPanel(tablet: false),
               const SizedBox(height: 12),
               _orderItemsPanel(),
               const SizedBox(height: 12),
@@ -139,11 +149,11 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
 
         final padding = EdgeInsets.fromLTRB(gutter, 24, gutter, 24);
 
-        // Wide tablet / landscape: address on the left, summary on the right.
+        // Wide tablet / landscape: customer details and order summary.
         if (width >= _wideBreakpoint) {
           return ListView(padding: padding, children: [
             Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Expanded(flex: 3, child: _addressPanel(tablet: true)),
+              Expanded(flex: 3, child: _customerPanel(tablet: true)),
               const SizedBox(width: 20),
               Expanded(
                 flex: 2,
@@ -161,7 +171,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
 
         // Portrait tablet: single centred column with a comfortable width.
         return ListView(padding: padding, children: [
-          _addressPanel(tablet: true),
+          _customerPanel(tablet: true),
           const SizedBox(height: 16),
           _orderItemsPanel(),
           const SizedBox(height: 16),
@@ -175,31 +185,46 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   Widget build(BuildContext context) {
     final total = _total(_cart.items);
     final footerGutter = _tabletGutter(MediaQuery.sizeOf(context).width);
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Checkout',
-            style: TextStyle(fontWeight: FontWeight.w800)),
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(1),
-          child: Container(height: 1, color: AppColors.border),
+    return PopScope(
+      canPop: !_placingOrder,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('Checkout',
+              style: TextStyle(fontWeight: FontWeight.w800)),
+          bottom: PreferredSize(
+            preferredSize: const Size.fromHeight(1),
+            child: Container(height: 1, color: AppColors.border),
+          ),
         ),
+        body: _orderPlaced
+            ? const Center(child: Text('Order placed successfully.'))
+            : _cart.isLoading
+                ? const Center(
+                    child: CircularProgressIndicator(color: AppColors.primary))
+                : _cart.errorMessage != null
+                    ? Center(child: Text(_cart.errorMessage!))
+                    : _cart.items.isEmpty
+                        ? const Center(child: Text('Your cart is empty.'))
+                        : _content(total),
+        bottomNavigationBar: _orderPlaced ||
+                _cart.items.isEmpty ||
+                _cart.isLoading
+            ? null
+            : SafeArea(
+                minimum: footerGutter == null
+                    ? const EdgeInsets.fromLTRB(12, 8, 12, 8)
+                    : EdgeInsets.fromLTRB(footerGutter, 10, footerGutter, 12),
+                child: _CheckoutFooter(
+                  total: total,
+                  isPlacingOrder: _placingOrder,
+                  onPlaceOrder: _placingOrder ||
+                          _cart.updatingUpcs.isNotEmpty ||
+                          _cart.errorMessage != null
+                      ? null
+                      : _placeOrder,
+                ),
+              ),
       ),
-      body: _cart.isLoading
-          ? const Center(
-              child: CircularProgressIndicator(color: AppColors.primary))
-          : _cart.errorMessage != null
-              ? Center(child: Text(_cart.errorMessage!))
-              : _cart.items.isEmpty
-                  ? const Center(child: Text('Your cart is empty.'))
-                  : _content(total),
-      bottomNavigationBar: _cart.items.isEmpty || _cart.isLoading
-          ? null
-          : SafeArea(
-              minimum: footerGutter == null
-                  ? const EdgeInsets.fromLTRB(12, 8, 12, 8)
-                  : EdgeInsets.fromLTRB(footerGutter, 10, footerGutter, 12),
-              child: _CheckoutFooter(total: total),
-            ),
     );
   }
 }
@@ -209,365 +234,105 @@ const double _wideBreakpoint = 900;
 const double _narrowMaxWidth = 680;
 const double _wideMaxWidth = 1180;
 
-class _AddressPanel extends StatelessWidget {
-  const _AddressPanel({
-    this.tablet = false,
+class _CustomerDetailsPanel extends StatelessWidget {
+  const _CustomerDetailsPanel({
+    required this.tablet,
     required this.formKey,
-    required this.addressType,
-    required this.onAddressTypeChanged,
     required this.name,
     required this.phone,
-    required this.street,
-    required this.landmark,
-    required this.city,
-    required this.state,
-    required this.pincode,
-    required this.onSave,
+    required this.enabled,
   });
+
+  final bool tablet;
   final GlobalKey<FormState> formKey;
-  final String addressType;
-  final ValueChanged<String> onAddressTypeChanged;
   final TextEditingController name;
   final TextEditingController phone;
-  final TextEditingController street;
-  final TextEditingController landmark;
-  final TextEditingController city;
-  final TextEditingController state;
-  final TextEditingController pincode;
-  final VoidCallback onSave;
-  final bool tablet;
-
-  @override
-  Widget build(BuildContext context) =>
-      tablet ? _buildTablet(context) : _buildPhone(context);
-
-  Widget _buildTablet(BuildContext context) {
-    const gap = SizedBox(height: 14);
-    const hGap = SizedBox(width: 12);
-    return _Panel(
-      padding: 20,
-      child: Form(
-        key: formKey,
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const _PanelHeader(
-            icon: Icons.location_on_outlined,
-            title: 'Delivery address',
-            subtitle: 'Add address to deliver to',
-          ),
-          const SizedBox(height: 18),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final entry in const {
-                'Home': Icons.home_outlined,
-                'Work': Icons.work_outline,
-                'Other': Icons.place_outlined,
-              }.entries)
-                _AddressTypeChip(
-                  label: entry.key,
-                  icon: entry.value,
-                  selected: addressType == entry.key,
-                  onTap: () => onAddressTypeChanged(entry.key),
-                ),
-            ],
-          ),
-          const SizedBox(height: 18),
-          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Expanded(
-                child: _Input(
-                    tablet: true,
-                    label: 'Full name',
-                    required: true,
-                    controller: name)),
-            hGap,
-            Expanded(
-                child: _Input(
-                    tablet: true,
-                    label: 'Phone',
-                    required: true,
-                    controller: phone,
-                    keyboardType: TextInputType.phone)),
-          ]),
-          gap,
-          _Input(
-              tablet: true,
-              label: 'House / flat / street',
-              required: true,
-              controller: street),
-          gap,
-          _Input(tablet: true, label: 'Area / landmark', controller: landmark),
-          gap,
-          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Expanded(
-                flex: 3,
-                child: _Input(
-                    tablet: true,
-                    label: 'City',
-                    required: true,
-                    controller: city)),
-            hGap,
-            Expanded(
-                flex: 3,
-                child: _Input(
-                    tablet: true,
-                    label: 'State',
-                    required: true,
-                    controller: state)),
-            hGap,
-            Expanded(
-                flex: 2,
-                child: _Input(
-                    tablet: true,
-                    label: 'Pincode',
-                    required: true,
-                    controller: pincode,
-                    keyboardType: TextInputType.number)),
-          ]),
-          const SizedBox(height: 20),
-          Align(
-            alignment: Alignment.centerRight,
-            child: FilledButton.icon(
-              onPressed: onSave,
-              icon: const Icon(Icons.check, size: 18),
-              label: const Text('Save address'),
-              style: FilledButton.styleFrom(
-                minimumSize: const Size(160, 44),
-                textStyle:
-                    const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8)),
-              ),
-            ),
-          ),
-        ]),
-      ),
-    );
-  }
-
-  Widget _buildPhone(BuildContext context) => _Panel(
-        child: Form(
-          key: formKey,
-          child:
-              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const _PanelHeader(
-              icon: Icons.location_on_outlined,
-              title: 'Delivery address',
-              subtitle: 'Add address to deliver to',
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: ['Home', 'Work', 'Other']
-                  .map((type) => Expanded(
-                        child: Padding(
-                          padding:
-                              EdgeInsets.only(right: type == 'Other' ? 0 : 3),
-                          child: SizedBox(
-                            height: 28,
-                            child: FilledButton(
-                              onPressed: () => onAddressTypeChanged(type),
-                              style: FilledButton.styleFrom(
-                                backgroundColor: addressType == type
-                                    ? AppColors.primary
-                                    : AppColors.background,
-                                foregroundColor: addressType == type
-                                    ? AppColors.onPrimary
-                                    : AppColors.text,
-                                side: const BorderSide(color: AppColors.border),
-                                padding: EdgeInsets.zero,
-                              ),
-                              child: Text(type,
-                                  style: const TextStyle(fontSize: 10)),
-                            ),
-                          ),
-                        ),
-                      ))
-                  .toList(),
-            ),
-            const SizedBox(height: 10),
-            Row(children: [
-              Expanded(
-                  child: _Input(
-                      label: 'Full name', required: true, controller: name)),
-              const SizedBox(width: 8),
-              Expanded(
-                  child: _Input(
-                      label: 'Phone',
-                      required: true,
-                      controller: phone,
-                      keyboardType: TextInputType.phone)),
-            ]),
-            const SizedBox(height: 7),
-            _Input(
-                label: 'House / flat / street',
-                required: true,
-                controller: street),
-            const SizedBox(height: 7),
-            _Input(label: 'Area / landmark', controller: landmark),
-            const SizedBox(height: 7),
-            Row(children: [
-              Expanded(
-                  child:
-                      _Input(label: 'City', required: true, controller: city)),
-              const SizedBox(width: 8),
-              Expanded(
-                  child: _Input(
-                      label: 'State', required: true, controller: state)),
-              const SizedBox(width: 8),
-              Expanded(
-                  child: _Input(
-                      label: 'Pincode',
-                      required: true,
-                      controller: pincode,
-                      keyboardType: TextInputType.number)),
-            ]),
-            const SizedBox(height: 10),
-            Align(
-              alignment: Alignment.centerRight,
-              child: SizedBox(
-                height: 34,
-                child: FilledButton(
-                    onPressed: onSave, child: const Text('Save address')),
-              ),
-            ),
-          ]),
-        ),
-      );
-}
-
-class _AddressTypeChip extends StatelessWidget {
-  const _AddressTypeChip({
-    required this.label,
-    required this.icon,
-    required this.selected,
-    required this.onTap,
-  });
-  final String label;
-  final IconData icon;
-  final bool selected;
-  final VoidCallback onTap;
+  final bool enabled;
+  static final _nameCharacters = RegExp(r'[\p{L}\p{M} ]', unicode: true);
+  static final _letter = RegExp(r'\p{L}', unicode: true);
+  static final _mobileNumber = RegExp(r'^\d{10}$');
 
   @override
   Widget build(BuildContext context) {
-    final fg = selected ? AppColors.onPrimary : AppColors.text;
-    return Material(
-      color: selected ? AppColors.primary : AppColors.background,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(8),
-        side:
-            BorderSide(color: selected ? AppColors.primary : AppColors.border),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Container(
-          height: 40,
-          constraints: const BoxConstraints(minWidth: 110),
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(icon, size: 18, color: fg),
-              const SizedBox(width: 8),
-              Text(label,
-                  style: TextStyle(
-                      fontSize: 14, fontWeight: FontWeight.w600, color: fg)),
-            ],
-          ),
-        ),
-      ),
+    final nameField = _input(
+      label: 'Customer name',
+      hint: 'e.g. Ravi Kumar',
+      icon: Icons.person_outline,
+      controller: name,
+      keyboardType: TextInputType.name,
+      formatters: [FilteringTextInputFormatter.allow(_nameCharacters)],
+      validator: (value) =>
+          _letter.hasMatch(value ?? '') ? null : 'Enter a customer name',
     );
-  }
-}
-
-class _Input extends StatelessWidget {
-  const _Input({
-    required this.label,
-    required this.controller,
-    this.required = false,
-    this.keyboardType,
-    this.tablet = false,
-  });
-  final String label;
-  final TextEditingController controller;
-  final bool required;
-  final TextInputType? keyboardType;
-  final bool tablet;
-
-  @override
-  Widget build(BuildContext context) => tablet ? _buildTablet() : _buildPhone();
-
-  Widget _buildTablet() {
-    final radius = BorderRadius.circular(8);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text.rich(
-          TextSpan(text: label, children: [
-            if (required)
-              const TextSpan(
-                  text: ' *', style: TextStyle(color: AppColors.primary)),
-          ]),
-          style: const TextStyle(
-              fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.text),
-        ),
-        const SizedBox(height: 6),
-        TextFormField(
-          controller: controller,
-          keyboardType: keyboardType,
-          validator: required
-              ? (value) =>
-                  value == null || value.trim().isEmpty ? 'Required' : null
-              : null,
-          style: const TextStyle(fontSize: 15),
-          decoration: InputDecoration(
-            isDense: true,
-            filled: true,
-            fillColor: AppColors.card,
-            contentPadding:
-                const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-            border: OutlineInputBorder(borderRadius: radius),
-            enabledBorder: OutlineInputBorder(
-                borderRadius: radius,
-                borderSide: const BorderSide(color: AppColors.border)),
-            focusedBorder: OutlineInputBorder(
-                borderRadius: radius,
-                borderSide:
-                    const BorderSide(color: AppColors.primary, width: 1.5)),
-          ),
-        ),
+    final phoneField = _input(
+      label: 'Mobile number',
+      hint: '10-digit number',
+      icon: Icons.phone_outlined,
+      controller: phone,
+      keyboardType: TextInputType.phone,
+      formatters: [
+        FilteringTextInputFormatter.digitsOnly,
+        LengthLimitingTextInputFormatter(10),
       ],
+      validator: (value) => _mobileNumber.hasMatch(value ?? '')
+          ? null
+          : 'Enter a 10-digit mobile number',
+    );
+    return _Panel(
+      padding: tablet ? 20 : 12,
+      child: Form(
+        key: formKey,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const _PanelHeader(
+              icon: Icons.person_outline,
+              title: 'Customer details',
+              subtitle: 'Printed on the receipt',
+            ),
+            const SizedBox(height: 16),
+            if (tablet)
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: nameField),
+                  const SizedBox(width: 12),
+                  Expanded(child: phoneField),
+                ],
+              )
+            else ...[
+              nameField,
+              const SizedBox(height: 12),
+              phoneField,
+            ],
+          ],
+        ),
+      ),
     );
   }
 
-  Widget _buildPhone() => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('$label${required ? ' *' : ''}',
-              style: TextStyle(
-                  fontSize: 10,
-                  color: required ? AppColors.primary : AppColors.text)),
-          const SizedBox(height: 3),
-          SizedBox(
-            height: 30,
-            child: TextFormField(
-              controller: controller,
-              keyboardType: keyboardType,
-              validator: required
-                  ? (value) =>
-                      value == null || value.trim().isEmpty ? 'Required' : null
-                  : null,
-              style: const TextStyle(fontSize: 12),
-              decoration: const InputDecoration(
-                isDense: true,
-                contentPadding:
-                    EdgeInsets.symmetric(horizontal: 8, vertical: 7),
-                border: OutlineInputBorder(),
-              ),
-            ),
-          ),
-        ],
+  Widget _input({
+    required String label,
+    required String hint,
+    required IconData icon,
+    required TextEditingController controller,
+    required TextInputType keyboardType,
+    required List<TextInputFormatter> formatters,
+    required FormFieldValidator<String> validator,
+  }) =>
+      TextFormField(
+        controller: controller,
+        enabled: enabled,
+        keyboardType: keyboardType,
+        inputFormatters: formatters,
+        autovalidateMode: AutovalidateMode.onUserInteraction,
+        decoration: InputDecoration(
+          labelText: '$label *',
+          floatingLabelBehavior: FloatingLabelBehavior.always,
+          hintText: hint,
+          prefixIcon: Icon(icon, size: 18),
+        ),
+        validator: validator,
       );
 }
 
@@ -695,7 +460,6 @@ class _PaymentPanel extends StatelessWidget {
           const _PanelHeader(
             icon: Icons.credit_card_outlined,
             title: 'Payment mode',
-            subtitle: 'How the order will pay',
           ),
           const SizedBox(height: 12),
           Container(
@@ -712,16 +476,9 @@ class _PaymentPanel extends StatelessWidget {
               Icon(Icons.payments_outlined, color: AppColors.primary, size: 18),
               SizedBox(width: 10),
               Expanded(
-                child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Cash on delivery',
-                          style: TextStyle(
-                              fontSize: 12, fontWeight: FontWeight.w700)),
-                      Text('Pay in cash when the order arrives',
-                          style: TextStyle(
-                              fontSize: 10, color: AppColors.textMuted)),
-                    ]),
+                child: Text('CASH',
+                    style:
+                        TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
               ),
             ]),
           ),
@@ -730,13 +487,19 @@ class _PaymentPanel extends StatelessWidget {
 }
 
 class _CheckoutFooter extends StatelessWidget {
-  const _CheckoutFooter({required this.total});
+  const _CheckoutFooter({
+    required this.total,
+    required this.isPlacingOrder,
+    required this.onPlaceOrder,
+  });
   final num total;
+  final bool isPlacingOrder;
+  final VoidCallback? onPlaceOrder;
 
   @override
   Widget build(BuildContext context) => Container(
-        height: 62,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
+        constraints: const BoxConstraints(minHeight: 62),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
         decoration: BoxDecoration(
           color: AppColors.primary,
           borderRadius: BorderRadius.circular(5),
@@ -744,7 +507,7 @@ class _CheckoutFooter extends StatelessWidget {
         child: Row(children: [
           Expanded(
             child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
+              mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(_money(total),
@@ -757,16 +520,17 @@ class _CheckoutFooter extends StatelessWidget {
               ],
             ),
           ),
-          FilledButton.icon(
-            onPressed: null,
-            icon: const Icon(Icons.print_outlined, size: 15),
-            label: const Text('Print invoice'),
+          FilledButton(
+            onPressed: onPlaceOrder,
             style: FilledButton.styleFrom(
+              backgroundColor: AppColors.background,
+              foregroundColor: AppColors.primary,
               disabledBackgroundColor: AppColors.background,
               disabledForegroundColor: AppColors.disabledText,
               minimumSize: const Size(112, 38),
               textStyle: const TextStyle(fontSize: 11),
             ),
+            child: Text(isPlacingOrder ? 'Placing order…' : 'Place order'),
           ),
         ]),
       );
@@ -789,11 +553,10 @@ class _Panel extends StatelessWidget {
 }
 
 class _PanelHeader extends StatelessWidget {
-  const _PanelHeader(
-      {required this.icon, required this.title, required this.subtitle});
+  const _PanelHeader({required this.icon, required this.title, this.subtitle});
   final IconData icon;
   final String title;
-  final String subtitle;
+  final String? subtitle;
   @override
   Widget build(BuildContext context) => Row(children: [
         Container(
@@ -811,9 +574,10 @@ class _PanelHeader extends StatelessWidget {
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(title, style: const TextStyle(fontWeight: FontWeight.w800)),
-            Text(subtitle,
-                style:
-                    const TextStyle(color: AppColors.textMuted, fontSize: 12)),
+            if (subtitle case final text?)
+              Text(text,
+                  style: const TextStyle(
+                      color: AppColors.textMuted, fontSize: 12)),
           ]),
         ),
       ]);

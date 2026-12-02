@@ -25,13 +25,264 @@ import 'package:petcare_services/presentation/app.dart';
 import 'package:petcare_services/presentation/home/views/admin_module_screen.dart';
 import 'package:petcare_services/presentation/shared/widgets/blueprint_product_card.dart';
 import 'package:petcare_services/presentation/shared/widgets/product_card.dart';
-import 'package:petcare_services/presentation/shared/widgets/search_filter_panel.dart';
 import 'package:petcare_services/presentation/orders/viewmodels/cart_view_model.dart';
 import 'package:petcare_services/presentation/orders/viewmodels/create_order_view_model.dart';
 import 'package:petcare_services/presentation/orders/views/product_detail_screen.dart';
 import 'package:petcare_services/presentation/orders/views/create_order_screen.dart';
+import 'package:petcare_services/presentation/orders/views/checkout_screen.dart';
 
 void main() {
+  testWidgets('Table blueprints use responsive cards and page loaded records',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(380, 820));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    const item = MenuItem(code: 'receipts', name: 'Receipts');
+    await tester.pumpWidget(MaterialApp(
+      home: AdminModuleScreen(
+        item: item,
+        load: () async => AdminModuleData(
+          columns: const [
+            AdminModuleColumn('invoiceNumber', 'Bill no.'),
+            AdminModuleColumn('createdAt', 'Billed on'),
+            AdminModuleColumn('customerName', 'Buyer'),
+            AdminModuleColumn('totalAmount', 'Total'),
+            AdminModuleColumn('paymentMode', 'Paid by'),
+            AdminModuleColumn('auditCode', 'Audit code', showOnMobile: false),
+          ],
+          records: [
+            for (var i = 1; i <= 8; i++)
+              {
+                'invoiceNumber': 'Receipt $i',
+                'createdAt': '2026-12-02T04:28:15.727699Z',
+                'customerName': 'Customer $i',
+                'totalAmount': 6141,
+                'paymentMode': 'CASH',
+                'auditCode': 'AUD-$i',
+              },
+          ],
+          configuration: const AdminModuleConfiguration(
+            item: item,
+            blueprint: {
+              'defaultDisplayMode': 'table',
+              'rowLevelActions': [
+                {
+                  'action': 'view',
+                  'displayName': 'Open receipt',
+                  'dataApi': '/receipt'
+                },
+              ],
+            },
+            actions: [],
+          ),
+        ),
+        loadRecordDetails: (_, __, ___) async =>
+            const AdminModuleData(columns: [], records: []),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.text('Receipt 1')).dy,
+        lessThan(tester.getTopLeft(find.text('Receipt 2')).dy));
+    expect(find.text('AUD-1'), findsNothing);
+    expect(find.text('Buyer'), findsWidgets);
+    expect(find.text('₹6,141.00'), findsWidgets);
+    expect(find.widgetWithText(TextButton, 'Open receipt'), findsWidgets);
+    expect(find.text('Next'), findsNothing);
+
+    await tester.binding.setSurfaceSize(const Size(1100, 820));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.text('Receipt 1')).dy,
+        tester.getTopLeft(find.text('Receipt 2')).dy);
+    expect(find.text('AUD-1'), findsOneWidget);
+    expect(find.text('Showing 1 – 6 of 8 records'), findsOneWidget);
+    await tester.tap(find.text('Next'));
+    await tester.pumpAndSettle();
+    expect(find.text('Showing 7 – 8 of 8 records'), findsOneWidget);
+    expect(find.text('Receipt 7'), findsOneWidget);
+  });
+
+  testWidgets('Walk-in Orders presents compact bills on a phone',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 800);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    const item = MenuItem(code: 'walkInOrders', name: 'Walk-in Orders');
+    const billedOn = '2026-12-02T04:28:15.727699Z';
+    var viewed = false;
+    await tester.pumpWidget(MaterialApp(
+      home: AdminModuleScreen(
+        item: item,
+        load: () async => const AdminModuleData(
+          columns: [
+            AdminModuleColumn('invoiceNumber', 'Bill No'),
+            AdminModuleColumn('createdAt', 'Billed On'),
+            AdminModuleColumn('customerName', 'Customer'),
+            AdminModuleColumn('totalAmount', 'Total'),
+            AdminModuleColumn('paymentMode', 'Paid By'),
+          ],
+          records: [
+            {
+              'id': 'bill-4',
+              'invoiceNumber': 'POS-FLN-STR01-000004',
+              'createdAt': billedOn,
+              'customerName': 'Raju',
+              'totalAmount': 6141.0,
+              'paymentMode': 'CASH',
+            }
+          ],
+          configuration: AdminModuleConfiguration(
+            item: item,
+            blueprint: {
+              'rowLevelActions': [
+                {
+                  'action': 'view',
+                  'displayName': 'View bill',
+                  'dataApi': '/bills/{recordId}',
+                },
+                {
+                  'action': 'resendReceipt',
+                  'displayName': 'Resend receipt',
+                  'createApi': '/bills/{recordId}/receipt',
+                },
+              ],
+            },
+            actions: [],
+          ),
+        ),
+        loadRecordDetails: (configuration, record, action) async {
+          expect(record['id'], 'bill-4');
+          viewed = true;
+          return const AdminModuleData(columns: [], records: []);
+        },
+        runRowAction: (configuration, record, action) async {},
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('POS-FLN-STR01-000004'), findsOneWidget);
+    expect(find.text(billedOn), findsNothing);
+    expect(find.textContaining(' · '), findsOneWidget);
+    expect(find.text('₹6,141'), findsOneWidget);
+    expect(find.text('Raju'), findsOneWidget);
+    expect(find.text('CASH'), findsOneWidget);
+    expect(
+      find.widgetWithText(TextButton, 'Resend receipt').hitTestable(),
+      findsOneWidget,
+    );
+    await tester.tap(find.byTooltip('View bill'));
+    await tester.pumpAndSettle();
+    expect(viewed, isTrue);
+  });
+
+  testWidgets('Place order posts the server cart ID and customer details once',
+      (tester) async {
+    final writes = <http.Request>[];
+    final orderResponse = Completer<http.Response>();
+    var cartReads = 0;
+    final catalog = CatalogRepositoryImpl(CatalogRemoteDataSource(
+      client: MockClient((request) async {
+        expect(request.headers['authorization'], 'Bearer token');
+        if (request.method == 'POST') {
+          writes.add(request);
+          return orderResponse.future;
+        }
+        expect(request.method, 'GET');
+        cartReads++;
+        return http.Response(
+            jsonEncode({
+              'data': {
+                'cartId': 'A8K2QZ7M4XPL',
+                'items': [
+                  if (writes.isEmpty)
+                    {
+                      'productName': 'Kibble',
+                      'upc': '123',
+                      'finalPrice': 50,
+                      'quantity': 1,
+                    },
+                ],
+              },
+            }),
+            200);
+      }),
+    ));
+    await tester.pumpWidget(MaterialApp(
+      home: CheckoutScreen(bearerToken: 'token', catalogRepository: catalog),
+    ));
+    await tester.pumpAndSettle();
+    final placeOrder = find.text('Place order');
+    await tester.tap(placeOrder);
+    await tester.pumpAndSettle();
+    expect(writes, isEmpty);
+    expect(find.text('Enter a customer name'), findsOneWidget);
+    final fields = find.byType(TextFormField);
+    await tester.enterText(fields.first, ' Kiran S ');
+    await tester.enterText(fields.last, '9845012345');
+    await tester.tap(placeOrder);
+    await tester.pump();
+    await tester.pump();
+    final request = writes.single;
+    expect(request.url.path, '/orders/api/storecart/checkout');
+    expect(jsonDecode(request.body), {
+      'cartId': 'A8K2QZ7M4XPL',
+      'name': 'Kiran S',
+      'mobileNumber': '9845012345',
+      'paymentMode': 'CASH',
+    });
+    expect(
+      tester
+          .widget<FilledButton>(
+            find.widgetWithText(FilledButton, 'Placing order…'),
+          )
+          .onPressed,
+      isNull,
+    );
+    orderResponse.complete(http.Response('', 201));
+    await tester.pumpAndSettle();
+    expect(find.text('Order placed successfully.'), findsOneWidget);
+    expect(writes, hasLength(1));
+    expect(cartReads, 3);
+  });
+
+  testWidgets('Checkout validates customer name and a ten-digit mobile number',
+      (tester) async {
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.binding.setSurfaceSize(const Size(360, 800));
+    final catalog = _FakeCatalogRepository()
+      ..cartItems = const [
+        CartItem(
+          product: Product(name: 'Kibble', price: 50, upc: '123'),
+          quantity: 1,
+        ),
+      ];
+    await tester.pumpWidget(MaterialApp(
+      home: CheckoutScreen(bearerToken: 'token', catalogRepository: catalog),
+    ));
+    await tester.pumpAndSettle();
+    final fields = find.byType(TextFormField);
+    expect(fields, findsNWidgets(2));
+    expect(find.text('Customer name *'), findsOneWidget);
+    expect(find.text('Mobile number *'), findsOneWidget);
+    expect(find.text('Save customer details'), findsNothing);
+    await tester.enterText(fields.first, 'Ravi1 Kumar!');
+    await tester.enterText(fields.last, '987abc');
+    await tester.pumpAndSettle();
+    expect(find.text('Ravi Kumar'), findsOneWidget);
+    expect(find.text('987'), findsOneWidget);
+    expect(find.text('Enter a 10-digit mobile number'), findsOneWidget);
+    await tester.enterText(fields.last, '9876-54321099');
+    await tester.enterText(fields.first, ' ');
+    await tester.pumpAndSettle();
+    expect(find.text('9876543210'), findsOneWidget);
+    expect(find.text('Enter a 10-digit mobile number'), findsNothing);
+    expect(find.text('Enter a customer name'), findsOneWidget);
+
+    await tester.binding.setSurfaceSize(const Size(1200, 800));
+    await tester.pumpAndSettle();
+    expect(fields, findsNWidgets(2));
+    expect(find.text('CASH'), findsOneWidget);
+    expect(find.text('Cash on delivery'), findsNothing);
+  });
+
   testWidgets('Product Create Save posts after form errors are corrected',
       (tester) async {
     final writes = <http.Request>[];
@@ -597,6 +848,7 @@ void main() {
     expect(find.text('Save'), findsNothing);
     await tester.pageBack();
     await tester.pumpAndSettle();
+    expect(find.widgetWithText(TextButton, 'Archive voucher'), findsOneWidget);
     await tester.tap(find.byTooltip('Archive voucher'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Cancel'));
@@ -746,14 +998,14 @@ void main() {
     expect(optionRequests, isEmpty);
     await tester.tap(find.byTooltip('Filters'));
     await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('filter-box-productType')), findsNothing);
+    expect(find.byKey(const ValueKey('filter-box-petType')), findsNothing);
     expect(optionRequests, ['/options/brands:Cat', '/options/categories:Cat']);
     await select(
-      find
-          .descendant(
-            of: find.byType(SearchFilterPanel),
-            matching: find.byType(DropdownButtonFormField<String>),
-          )
-          .first,
+      find.descendant(
+        of: find.byKey(const ValueKey('filter-box-brandCode')),
+        matching: find.byType(DropdownButtonFormField<String>),
+      ),
       'Cat-brand',
     );
     await tester.tap(find.text('Apply filters'));
@@ -930,12 +1182,15 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Categories'));
     await tester.pumpAndSettle();
-    expect(find.text('CATEGORY CODE'), findsOneWidget);
+    expect(find.text('Category Code'), findsOneWidget);
     expect(find.text('42'), findsNothing);
+    expect(find.byKey(const ValueKey('petType')), findsOneWidget);
+    expect(find.byTooltip('Filters'), findsNothing);
 
     await tester.tap(find.byTooltip('Search'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byKey(const ValueKey('header-search')), 'food');
+    await tester.enterText(
+        find.byKey(const ValueKey('search-categoryName')), 'food');
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
     expect(requests.last.url.queryParameters['categoryName'], 'food');

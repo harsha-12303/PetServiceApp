@@ -5,7 +5,7 @@ import '../datasources/catalog_remote_data_source.dart';
 import '../mappers/product_record_mapper.dart';
 
 class CatalogRepositoryImpl
-    implements CatalogRepository, ConfigurableOrderCatalog {
+    implements CatalogRepository, ConfigurableOrderCatalog, StoreCheckout {
   CatalogRepositoryImpl(this._remote);
   final CatalogRemoteDataSource _remote;
 
@@ -67,6 +67,18 @@ class CatalogRepositoryImpl
       _remote.removeFromCart(
         bearerToken: bearerToken,
         upc: upc,
+      );
+
+  @override
+  Future<void> placeOrder({
+    required String bearerToken,
+    required String name,
+    required String mobileNumber,
+  }) =>
+      _remote.placeOrder(
+        bearerToken: bearerToken,
+        name: name,
+        mobileNumber: mobileNumber,
       );
 
   @override
