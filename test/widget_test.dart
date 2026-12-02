@@ -23,6 +23,7 @@ import 'package:petcare_services/domain/usecases/get_cart_items_use_case.dart';
 import 'package:petcare_services/domain/usecases/get_products_use_case.dart';
 import 'package:petcare_services/presentation/app.dart';
 import 'package:petcare_services/presentation/home/views/admin_module_screen.dart';
+import 'package:petcare_services/presentation/shared/widgets/blueprint_product_card.dart';
 import 'package:petcare_services/presentation/shared/widgets/product_card.dart';
 import 'package:petcare_services/presentation/shared/widgets/search_filter_panel.dart';
 import 'package:petcare_services/presentation/orders/viewmodels/cart_view_model.dart';
@@ -1405,58 +1406,305 @@ void main() {
         5);
   });
 
-  testWidgets('Catalogue Products shows box cards on tablets only',
+  testWidgets('Stock search: name in header, quick filters inline, rest in box',
+      (tester) async {
+    addTearDown(tester.view.reset);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    final queries = <Map<String, String>>[];
+    final client = MockClient((request) async {
+      final Object payload = switch (request.url.path) {
+        '/stockLevelsTable' => {
+            'dataApi': '/inventory/api/stock',
+            'dataGrid': [
+              {'field': 'productName', 'displayName': 'Product'},
+              {'field': 'onHand', 'displayName': 'On Hand'},
+            ],
+          },
+        '/stockSearchfilter' => {
+            'searchForm': [
+              {
+                'field': 'q',
+                'displayName': 'Search',
+                'fieldType': 'textBox',
+                'quickSearchFilter': true,
+              },
+              {
+                'field': 'locationCode',
+                'displayName': 'Location',
+                'fieldType': 'dropDown',
+                'quickSearchFilter': true,
+                'staticDropDownValues': ['Main Store', 'Warehouse'],
+              },
+              {
+                'field': 'fromDate',
+                'displayName': 'From Date',
+                'fieldType': 'date',
+              },
+              {
+                'field': 'minQty',
+                'displayName': 'Min Quantity',
+                'fieldType': 'number',
+              },
+            ],
+          },
+        '/inventory/api/stock' => {
+            'records': [
+              {'productName': 'Kibble', 'onHand': 4},
+            ],
+          },
+        _ => throw StateError('Unexpected request: ${request.url}'),
+      };
+      if (request.url.path == '/inventory/api/stock') {
+        queries.add(request.url.queryParameters);
+      }
+      return http.Response(jsonEncode(payload), 200);
+    });
+    const item = MenuItem(
+      code: 'stockLevels',
+      name: 'Stock Levels',
+      dataTableBlueprintUrl: '/stockLevelsTable',
+      searchBlueprintUrl: '/stockSearchfilter',
+    );
+    final repository =
+        AdminModuleRepositoryImpl((_) async => [], client: client);
+    await tester.pumpWidget(MaterialApp(
+      home: AdminModuleScreen(
+        item: item,
+        load: () => repository.load('token', item),
+        loadFiltered: (filters) =>
+            repository.load('token', item, filters: filters),
+        loadSearchFields: () => repository.loadSearchFilters('token', item,
+            includeQuickSearch: true),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    // Stock rows stay a record list (not product cards).
+    expect(find.byType(BlueprintProductCard), findsNothing);
+    expect(find.text('Kibble'), findsOneWidget);
+    // Name search is the 🔍 in the header; the quick dropdown is inline;
+    // the date and number fields wait in the Filters box.
+    expect(find.byKey(const ValueKey('search-q')), findsNothing);
+    expect(find.byTooltip('Search'), findsOneWidget);
+    expect(find.byKey(const ValueKey('locationCode')), findsOneWidget);
+    expect(find.text('From Date'), findsNothing);
+
+    await tester.tap(find.byTooltip('Search'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('header-search')), 'kib');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    expect(queries.last['q'], 'kib');
+
+    // Phones get the box as a bottom sheet.
+    await tester.tap(find.byTooltip('Filters'));
+    await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsOneWidget);
+    expect(find.text('From Date'), findsOneWidget);
+    await tester.enterText(
+        find.byKey(const ValueKey('filter-text-minQty')), '5x');
+    await tester.tap(find.text('Apply filters'));
+    await tester.pumpAndSettle();
+    expect(queries.last['minQty'], '5', reason: 'numbers only');
+    expect(queries.last['q'], 'kib');
+
+    // Applied box filters show as chips that remove themselves.
+    expect(find.text('Min Quantity: 5'), findsOneWidget);
+    await tester.tap(find.byTooltip('Remove Min Quantity'));
+    await tester.pumpAndSettle();
+    expect(queries.last.containsKey('minQty'), isFalse);
+    expect(find.text('Min Quantity: 5'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Catalogue Products cards follow the dataGrid on every screen',
       (tester) async {
     const item = MenuItem(
       code: 'products',
       name: 'Products',
-      dataTableBlueprintUrl: '/catalog-products-table',
+      dataTableBlueprintUrl: '/strproductdatatable',
     );
+    final requests = <String>[];
+    final cartBodies = <Object?>[];
+    var cartRecords = <Map<String, dynamic>>[];
     final client = MockClient((request) async {
+      requests.add('${request.method} ${request.url.path}');
+      if (request.url.path.startsWith('/orders/api/storecart/')) {
+        cartRecords = [];
+        return http.Response('', 204);
+      }
+      if (request.method == 'POST') {
+        cartBodies.add(jsonDecode(request.body));
+        cartRecords = [
+          {
+            'productName': '100 Vegetarian Veg',
+            ...jsonDecode(request.body) as Map<String, dynamic>,
+          }
+        ];
+      }
       final Object payload = switch (request.url.path) {
-        '/catalog-products-table' => {
-            'dataApi': '/catalog-products',
+        '/strproductdatatable' => {
             'dataGrid': [
+              {'field': 'mainImage', 'displayName': 'Image'},
               {'field': 'productName', 'displayName': 'Product Name'},
+              {'field': 'categoryName', 'displayName': 'Category'},
+              {'field': 'brandName', 'displayName': 'Brand'},
+              {'field': 'breedSize', 'displayName': 'Breed Size'},
+              {'field': 'petType', 'displayName': 'Pet Type'},
+              {'field': 'lifeStage', 'displayName': 'Life Stage'},
+              {'field': 'upc', 'displayName': 'UPC', 'display': false},
+              {
+                'field': 'unitType',
+                'displayName': 'Unit Type',
+                'mobileDisplay': false
+              },
               {'field': 'unitSize', 'displayName': 'Unit Size'},
+              {
+                'field': 'mrpPrice',
+                'displayName': 'MRP Price',
+                'mobileDisplay': false
+              },
+              {'field': 'finalPrice', 'displayName': 'Price'},
+              {'field': 'onHand', 'displayName': 'In Store:'},
             ],
+            'dataApi': '/inventory/api/variants/mylocation',
+            'actions': [
+              {
+                'action': 'Cart',
+                'displayName': 'Cart',
+                'iconName': 'fa-shopping-cart',
+                'dataApi': '/orders/platform/{version}/api/cart'
+              },
+            ],
+            'rowLevelactions': [
+              {
+                'action': 'addToCart',
+                'displayName': 'Add +',
+                'createApi': '/orders/platform/{version}/api/cart'
+              },
+              {
+                'action': 'view',
+                'displayName': 'View Product',
+                'dataApi': '/inventory/api/variants/{recordId}',
+                'display': false
+              },
+            ],
+            'mappings': {'recordId': 'upc'},
           },
-        '/catalog-products' => {
+        '/inventory/api/variants/mylocation' => {
             'records': [
               {
                 'productName': '100 Vegetarian Veg',
+                'categoryName': 'Veg Dog Food',
                 'brandName': 'Pedigree',
-                'unitSize': '20kg (2x10kg)',
+                'breedSize': 'All Breed Sizes',
+                'petType': 'Dog',
+                'lifeStage': 'Adult',
+                'upc': '2000000000243',
+                'unitType': 'kg',
+                'unitSize': '20',
                 'mrpPrice': 5600.0,
                 'finalPrice': 4528.0,
+                'onHand': 3,
               },
             ],
           },
+        '/inventory/api/variants/2000000000243' => {
+            'productName': '100 Vegetarian Veg'
+          },
+        '/orders/platform/v1/api/cart' => request.method == 'POST'
+            ? const <String, Object?>{}
+            : {'records': cartRecords},
         _ => throw StateError('Unexpected request: ${request.url}'),
       };
       return http.Response(jsonEncode(payload), 200);
     });
     final repository =
         AdminModuleRepositoryImpl((_) async => [], client: client);
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.binding.setSurfaceSize(const Size(1600, 1000));
+    // Size the whole view (not just the surface) so pages that read the
+    // screen width see a real phone or tablet.
+    addTearDown(tester.view.reset);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1600, 1000);
     await tester.pumpWidget(MaterialApp(
       home: AdminModuleScreen(
-          item: item, load: () => repository.load('token', item)),
+        item: item,
+        load: () => repository.load('token', item),
+        loadRecordDetails: (configuration, record, action) =>
+            repository.loadRecordDetails('token', configuration, record,
+                rowAction: action),
+        runRowAction: (configuration, record, action) async {},
+        bearerToken: 'token',
+        cartCatalogFor:
+            CatalogRepositoryImpl(CatalogRemoteDataSource(client: client))
+                .forModule,
+        cartQuantityStore: _FakeCartQuantityStore(),
+      ),
     ));
     await tester.pumpAndSettle();
-    expect(find.byType(CatalogProductCard), findsOneWidget);
-    expect(
+    int columns() =>
         (tester.widget<GridView>(find.byType(GridView)).gridDelegate
                 as SliverGridDelegateWithFixedCrossAxisCount)
-            .crossAxisCount,
-        5);
-    expect(find.text('19%\nOFF'), findsOneWidget);
-    expect(find.text('₹4,528'), findsOneWidget);
+            .crossAxisCount;
 
-    await tester.binding.setSurfaceSize(const Size(360, 800));
+    // Tablet: every displayed column, 5 per row.
+    expect(columns(), 5);
+    expect(find.byType(BlueprintProductCard), findsOneWidget);
+    expect(find.text('100 Vegetarian Veg'), findsOneWidget);
+    expect(find.text('Veg Dog Food · Pedigree · All Breed Sizes · Dog · Adult'),
+        findsOneWidget);
+    expect(find.text('20 kg'), findsOneWidget);
+    expect(find.text('19%\nOFF'), findsOneWidget);
+    expect(find.text('₹5,600'), findsOneWidget);
+    expect(find.text('₹4,528'), findsOneWidget);
+    expect(find.text('In Store: 3'), findsOneWidget);
+    expect(find.text('Add +'), findsOneWidget);
+    expect(find.text('2000000000243'), findsNothing);
+    // Header Cart action (top right) reads the cart's dataApi.
+    expect(requests, contains('GET /orders/platform/v1/api/cart'));
+    expect(find.text('Cart'), findsOneWidget);
+
+    // Add + posts the UPC and the new quantity to the createApi.
+    await tester.tap(find.text('Add +'));
     await tester.pumpAndSettle();
-    expect(find.byType(CatalogProductCard), findsNothing);
+    expect(cartBodies, [
+      {'upc': '2000000000243', 'quantity': 1},
+    ]);
+    expect(find.text('Cart (1)'), findsOneWidget);
+    await tester.tap(find.byTooltip('Increase quantity'));
+    await tester.pumpAndSettle();
+    expect(cartBodies.last, {'upc': '2000000000243', 'quantity': 2});
+    expect(find.text('Cart (2)'), findsOneWidget);
+    // Down to 0 removes the whole line from the store cart.
+    await tester.tap(find.byTooltip('Decrease quantity'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Decrease quantity'));
+    await tester.pumpAndSettle();
+    expect(requests.last, 'DELETE /orders/api/storecart/2000000000243');
+    expect(find.text('Add +'), findsOneWidget);
+    expect(find.text('Cart'), findsOneWidget);
+
+    // Phone: same cards, 2 per row, mobileDisplay: false columns hidden.
+    tester.view.physicalSize = const Size(360, 800);
+    await tester.pumpAndSettle();
+    expect(columns(), 2);
+    expect(find.byType(BlueprintProductCard), findsOneWidget);
+    expect(find.text('20'), findsOneWidget);
+    expect(find.text('19%\nOFF'), findsNothing);
+    expect(find.text('₹5,600'), findsNothing);
+    expect(find.text('₹4,528'), findsOneWidget);
+    expect(find.text('In Store: 3'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // Tapping a card loads the product through the hidden view action...
+    await tester.tap(find.text('100 Vegetarian Veg'));
+    await tester.pumpAndSettle();
+    expect(requests, contains('GET /inventory/api/variants/2000000000243'));
+    // ...on the shop-style product page, which keeps the cart button.
+    expect(find.text('Product Details'), findsOneWidget);
+    expect(find.textContaining('100 Vegetarian Veg'), findsWidgets);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('Create Order refreshes backend filters and submits option codes',
@@ -2013,7 +2261,7 @@ void main() {
     }));
     await source.removeFromCart(bearerToken: 'token', upc: 'DOG-001');
     expect(request!.method, 'DELETE');
-    expect(request!.url.path, '/orders/platform/v1/api/cart/DOG-001');
+    expect(request!.url.path, '/orders/api/storecart/DOG-001');
     expect(request!.headers['authorization'], 'Bearer token');
   });
 

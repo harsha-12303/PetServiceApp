@@ -2,8 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../../core/constants/app_colors.dart';
 import '../../../domain/repositories/admin_module_repository.dart';
 import 'blueprint_dropdown.dart';
+import 'search_field_style.dart';
 import 'search_filter_panel.dart';
 
 /// The search area of a list page, driven by the search blueprint:
@@ -59,9 +61,9 @@ class _BlueprintSearchBarState extends State<BlueprintSearchBar> {
   /// list page gets search-by-name.
   static bool _isInline(SearchFilterField f, List<SearchFilterField> fields) =>
       f.quickSearch ||
-      (f.isText &&
+      (f.isPlainText &&
           f.field == 'q' &&
-          !fields.any((o) => o.quickSearch && o.isText));
+          !fields.any((o) => o.quickSearch && o.isPlainText));
 
   late final Future<List<SearchFilterField>> _fields = widget.load()
     ..then((fields) => _loaded = fields, onError: (_) => _loaded = const []);
@@ -80,8 +82,8 @@ class _BlueprintSearchBarState extends State<BlueprintSearchBar> {
   /// else any `q` text field, else a plain `q`.
   static SearchFilterField _nameField(List<SearchFilterField> fields) =>
       fields
-          .where((f) => f.isText && _isInline(f, fields))
-          .followedBy(fields.where((f) => f.isText && f.field == 'q'))
+          .where((f) => f.isPlainText && _isInline(f, fields))
+          .followedBy(fields.where((f) => f.isPlainText && f.field == 'q'))
           .firstOrNull ??
       const SearchFilterField(field: 'q', label: 'Search');
 
@@ -174,22 +176,43 @@ class _BlueprintSearchBarState extends State<BlueprintSearchBar> {
       return all.where((f) => !_isInline(f, all)).toList();
     }
 
-    final result = await showDialog<Map<String, String>>(
-      context: context,
-      builder: (context) => Dialog(
-        insetPadding: const EdgeInsets.all(16),
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: 420,
-            maxHeight: MediaQuery.sizeOf(context).height * 0.8,
-          ),
-          child: SearchFilterPanel(
-            load: loadBoxFields,
-            initialValues: _values,
-          ),
-        ),
-      ),
+    final panel = SearchFilterPanel(
+      load: loadBoxFields,
+      initialValues: _values,
+      initialFields: boxFields,
     );
+    final size = MediaQuery.sizeOf(context);
+    final result = size.width < 600
+        ? await showModalBottomSheet<Map<String, String>>(
+            context: context,
+            isScrollControlled: true,
+            useSafeArea: true,
+            showDragHandle: true,
+            backgroundColor: Colors.white,
+            constraints: BoxConstraints(maxHeight: size.height * 0.85),
+            shape: const RoundedRectangleBorder(
+              borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+            ),
+            builder: (context) => panel,
+          )
+        : await showDialog<Map<String, String>>(
+            context: context,
+            builder: (context) => Dialog(
+              backgroundColor: Colors.white,
+              surfaceTintColor: Colors.transparent,
+              insetPadding: const EdgeInsets.all(24),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(22)),
+              clipBehavior: Clip.antiAlias,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: 600,
+                  maxHeight: size.height * 0.8,
+                ),
+                child: panel,
+              ),
+            ),
+          );
     if (!mounted || result == null) return;
     final boxKeys = boxFields.map((f) => f.field).toSet();
     final next = {
@@ -215,12 +238,15 @@ class _BlueprintSearchBarState extends State<BlueprintSearchBar> {
           // No search blueprint: show the list without search.
           if (snapshot.hasError) return const SizedBox.shrink();
           final fields = snapshot.requireData;
+          final nameField = _nameField(fields);
           final quick = fields
               .where((f) =>
                   _isInline(f, fields) &&
                   f.isVisible(_values) &&
-                  // Name search is in the header when there's one.
-                  !(widget.headerSearch != null && f.isText))
+                  // Name search is in the header (🔍) when there's one.
+                  !(widget.headerSearch != null &&
+                      f.isPlainText &&
+                      f.field == nameField.field))
               .toList();
           final hasBox = fields.any((f) => !_isInline(f, fields));
           if (quick.isEmpty && !hasBox) return const SizedBox.shrink();
@@ -228,42 +254,105 @@ class _BlueprintSearchBarState extends State<BlueprintSearchBar> {
               .where((f) =>
                   !_isInline(f, fields) && _values[f.field]?.isNotEmpty == true)
               .length;
+          final seen = <String>{};
+          // One chip per field (a blueprint may list a field twice with
+          // different visibility rules).
+          final boxActive = [
+            for (final f in fields)
+              if (!_isInline(f, fields) &&
+                  _values[f.field]?.isNotEmpty == true &&
+                  seen.add(f.field))
+                f,
+          ];
           return Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Expanded(
-                  child: quick.isEmpty
-                      ? Align(
-                          alignment: AlignmentDirectional.centerStart,
-                          child: Text(
-                            activeInBox == 0
-                                ? 'No filters applied'
-                                : '$activeInBox filter${activeInBox == 1 ? '' : 's'} applied',
-                            style: Theme.of(context).textTheme.bodyMedium,
-                          ),
-                        )
-                      : _quickControls(fields, quick),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: quick.isEmpty
+                          ? Align(
+                              alignment: AlignmentDirectional.centerStart,
+                              child: Text(
+                                activeInBox == 0
+                                    ? 'No filters applied'
+                                    : '$activeInBox filter${activeInBox == 1 ? '' : 's'} applied',
+                                style: Theme.of(context).textTheme.bodyMedium,
+                              ),
+                            )
+                          : _quickControls(fields, quick),
+                    ),
+                    if (hasBox) ...[
+                      const SizedBox(width: 10),
+                      _FilterButton(
+                        active: activeInBox,
+                        onPressed: () => _openFilterBox(fields),
+                      ),
+                    ],
+                  ],
                 ),
-                if (hasBox) ...[
-                  const SizedBox(width: 8),
-                  Badge.count(
-                    count: activeInBox,
-                    isLabelVisible: activeInBox > 0,
-                    child: IconButton.filledTonal(
-                      key: const ValueKey('search-more-filters'),
-                      tooltip: 'Filters',
-                      icon: const Icon(Icons.tune_rounded),
-                      onPressed: () => _openFilterBox(fields),
+                if (boxActive.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final f in boxActive)
+                          InputChip(
+                            key: ValueKey('filter-chip-${f.field}'),
+                            label: Text(
+                              '${f.label}: ${_valueLabel(f, _values[f.field]!)}',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            labelStyle: const TextStyle(
+                                color: AppColors.primary,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600),
+                            backgroundColor: AppColors.primaryTint,
+                            side: BorderSide.none,
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(20)),
+                            visualDensity: VisualDensity.compact,
+                            deleteIcon:
+                                const Icon(Icons.close_rounded, size: 16),
+                            deleteIconColor: AppColors.primary,
+                            deleteButtonTooltipMessage: 'Remove ${f.label}',
+                            onDeleted: () => _set(fields, f.field, null),
+                          ),
+                        if (boxActive.length > 1)
+                          ActionChip(
+                            label: const Text('Clear all'),
+                            labelStyle: const TextStyle(
+                                fontSize: 12.5, fontWeight: FontWeight.w600),
+                            side: const BorderSide(color: AppColors.border),
+                            backgroundColor: Colors.white,
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(20)),
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () => _emit({
+                              for (final e in _values.entries)
+                                if (!boxActive.any((f) => f.field == e.key))
+                                  e.key: e.value,
+                            }),
+                          ),
+                      ],
                     ),
                   ),
-                ],
               ],
             ),
           );
         },
       );
+
+  /// What a chip shows for a value: the option's label, a readable date,
+  /// or the value itself.
+  static String _valueLabel(SearchFilterField field, String value) =>
+      field.options?[value] ??
+      (field.kind == SearchFieldKind.date ? searchDateLabel(value) : value);
 
   Widget _quickControls(
       List<SearchFilterField> fields, List<SearchFilterField> quick) {
@@ -276,7 +365,7 @@ class _BlueprintSearchBarState extends State<BlueprintSearchBar> {
       const spacing = 12.0;
       final width = constraints.maxWidth;
       final wide = width >= 680;
-      final columns = ordered.length.clamp(1, 3);
+      final columns = ordered.length.clamp(1, width >= 1000 ? 4 : 3);
       return Wrap(
         spacing: spacing,
         runSpacing: spacing,
@@ -302,6 +391,14 @@ class _BlueprintSearchBarState extends State<BlueprintSearchBar> {
 
   Widget _control(List<SearchFilterField> fields, SearchFilterField field,
       {bool autofocus = false}) {
+    if (field.kind == SearchFieldKind.date && field.isText) {
+      return SearchDateField(
+        key: ValueKey('search-${field.field}'),
+        field: field,
+        value: _values[field.field],
+        onChanged: (value) => _set(fields, field.field, value),
+      );
+    }
     if (field.isText) {
       final controller = _controllers.putIfAbsent(
         field.field,
@@ -312,33 +409,35 @@ class _BlueprintSearchBarState extends State<BlueprintSearchBar> {
         controller: controller,
         autofocus: autofocus && field.isText,
         textInputAction: TextInputAction.search,
-        decoration: InputDecoration(
-          isDense: true,
-          hintText: field.placeholder?.trim().isNotEmpty == true
+        keyboardType: searchKeyboard(field),
+        inputFormatters: searchInputFormatters(field),
+        decoration: searchFieldDecoration(
+          label: field.isPlainText ? null : field.label,
+          hint: field.placeholder?.trim().isNotEmpty == true
               ? field.placeholder
-              : widget.searchHint,
-          prefixIcon: const Icon(Icons.search_rounded),
-          suffixIcon: controller.text.isEmpty
+              : field.isPlainText
+                  ? widget.searchHint
+                  : null,
+          icon: searchFieldIcon(field),
+          suffix: controller.text.isEmpty
               ? null
               : IconButton(
                   tooltip: 'Clear search',
-                  icon: const Icon(Icons.close_rounded),
+                  icon: const Icon(Icons.close_rounded, size: 18),
                   onPressed: () {
                     controller.clear();
                     _set(fields, field.field, null);
                   },
                 ),
-          border: const OutlineInputBorder(),
         ),
         onChanged: (text) => _onTextChanged(fields, field, text),
         onSubmitted: (text) =>
             _onTextChanged(fields, field, text, submitted: true),
       );
     }
-    final decoration = InputDecoration(
-      isDense: true,
-      labelText: field.label,
-      border: const OutlineInputBorder(),
+    final decoration = searchFieldDecoration(
+      label: field.label,
+      icon: Icons.filter_list_rounded,
     );
     if (field.loadOptions != null) {
       return BlueprintDropdown(
@@ -354,6 +453,7 @@ class _BlueprintSearchBarState extends State<BlueprintSearchBar> {
     return DropdownButtonFormField<String>(
       key: ValueKey('search-${field.field}-$current'),
       isExpanded: true,
+      borderRadius: BorderRadius.circular(14),
       initialValue: options.containsKey(current) ? current : '',
       decoration: decoration,
       items: [
@@ -365,6 +465,45 @@ class _BlueprintSearchBarState extends State<BlueprintSearchBar> {
           ),
       ],
       onChanged: (value) => _set(fields, field.field, value),
+    );
+  }
+}
+
+/// The ⚙ Filters button beside the quick filters, with a count badge;
+/// filled when filters in the box are applied.
+class _FilterButton extends StatelessWidget {
+  const _FilterButton({required this.active, required this.onPressed});
+  final int active;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final on = active > 0;
+    return Badge.count(
+      count: active,
+      isLabelVisible: on,
+      backgroundColor: AppColors.primaryDark,
+      child: Material(
+        color: on ? AppColors.primary : Colors.white,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(color: on ? AppColors.primary : AppColors.border),
+        ),
+        child: InkWell(
+          key: const ValueKey('search-more-filters'),
+          borderRadius: BorderRadius.circular(14),
+          onTap: onPressed,
+          child: Tooltip(
+            message: 'Filters',
+            child: SizedBox(
+              width: 48,
+              height: 48,
+              child: Icon(Icons.tune_rounded,
+                  color: on ? Colors.white : AppColors.primary),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

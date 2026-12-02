@@ -339,6 +339,9 @@ class AdminModuleConfiguration {
   }
 }
 
+/// How a free-entry search field is typed in (dropdowns have options).
+enum SearchFieldKind { text, number, date }
+
 class SearchFilterField {
   const SearchFilterField({
     required this.field,
@@ -350,7 +353,11 @@ class SearchFilterField {
     this.visibilityCriteria,
     this.quickSearch = true,
     this.minLength = 1,
+    this.kind = SearchFieldKind.text,
   });
+
+  /// Text, number or date entry (from the blueprint's fieldType).
+  final SearchFieldKind kind;
 
   final String field;
   final String label;
@@ -368,6 +375,9 @@ class SearchFilterField {
   final int minLength;
 
   bool get isText => options == null && loadOptions == null;
+
+  /// Free text (not a number or date): the kind that can search by name.
+  bool get isPlainText => isText && kind == SearchFieldKind.text;
 
   bool isVisible(Map<String, String> values) {
     if (dependencies.any((key) => values[key]?.isNotEmpty != true)) {
@@ -409,7 +419,7 @@ class AdminModuleData {
     required this.records,
     this.configuration,
     this.products,
-    this.tabletProducts,
+    this.catalogProducts,
   });
 
   final List<AdminModuleColumn> columns;
@@ -418,8 +428,9 @@ class AdminModuleData {
   final List<AdminProduct>? products;
 
   /// Product records from a module other than Product Management (e.g. the
-  /// Catalogue "Products" submenu). Shown as cards on tablets only.
-  final List<AdminProduct>? tabletProducts;
+  /// Catalogue "Products" submenu), shown as cards laid out from the
+  /// blueprint's dataGrid on every screen size.
+  final List<AdminProduct>? catalogProducts;
 }
 
 class AdminProduct {
