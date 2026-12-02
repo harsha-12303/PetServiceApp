@@ -28,7 +28,9 @@ class BlueprintSearchBar extends StatefulWidget {
     this.searchHint = 'Search…',
     this.autofocus = false,
     this.onTyping,
+    this.onLocalTyping,
     this.headerSearch,
+    this.recordSearchFocus,
   });
 
   /// When given, search-by-name lives in the page header (see
@@ -36,6 +38,7 @@ class BlueprintSearchBar extends StatefulWidget {
   /// inline text boxes are hidden and the header's text drives the name
   /// filter (same debounce, minimum length and instant narrowing).
   final HeaderSearchController? headerSearch;
+  final FocusNode? recordSearchFocus;
 
   final Future<List<SearchFilterField>> Function() load;
   final Map<String, String> values;
@@ -47,12 +50,15 @@ class BlueprintSearchBar extends StatefulWidget {
   /// other filter is active, so the page can narrow what it already shows
   /// right away; [onChanged] then follows with the server search.
   final ValueChanged<String>? onTyping;
+  final ValueChanged<String>? onLocalTyping;
 
   @override
   State<BlueprintSearchBar> createState() => _BlueprintSearchBarState();
 }
 
 class _BlueprintSearchBarState extends State<BlueprintSearchBar> {
+  bool get _isRecordSearch => widget.recordSearchFocus != null;
+
   /// Short pause after typing before searching the server.
   static const _debounce = Duration(milliseconds: 200);
 
@@ -86,6 +92,15 @@ class _BlueprintSearchBarState extends State<BlueprintSearchBar> {
           .followedBy(fields.where((f) => f.isPlainText && f.field == 'q'))
           .firstOrNull ??
       const SearchFilterField(field: 'q', label: 'Search');
+
+  SearchFilterField? _recordNameField(List<SearchFilterField> fields) => fields
+      .where((field) => field.isPlainText && _isInline(field, fields))
+      .followedBy(fields.where((field) => field.isPlainText))
+      .firstOrNull;
+
+  bool _isBoxField(SearchFilterField field, List<SearchFilterField> fields) =>
+      !_isInline(field, fields) &&
+      (!_isRecordSearch || field.field != _recordNameField(fields)?.field);
 
   void _onHeaderText() {
     final text = widget.headerSearch!.text.text;
@@ -169,11 +184,11 @@ class _BlueprintSearchBarState extends State<BlueprintSearchBar> {
   }
 
   Future<void> _openFilterBox(List<SearchFilterField> fields) async {
-    final boxFields = fields.where((f) => !_isInline(f, fields)).toList();
+    final boxFields = fields.where((f) => _isBoxField(f, fields)).toList();
     // Reload the blueprint each time the box opens so options are fresh.
     Future<List<SearchFilterField>> loadBoxFields() async {
       final all = await widget.load();
-      return all.where((f) => !_isInline(f, all)).toList();
+      return all.where((f) => _isBoxField(f, all)).toList();
     }
 
     final panel = SearchFilterPanel(
@@ -220,9 +235,15 @@ class _BlueprintSearchBarState extends State<BlueprintSearchBar> {
         if (!boxKeys.contains(e.key)) e.key: e.value,
       ...result,
     };
+    // The panel already applied dependencies between its own fields.
     for (final key in boxKeys) {
       if (next[key] != _values[key]) {
-        clearDependentFilterValues(next, key, fields);
+        final remaining = Map.of(next);
+        clearDependentFilterValues(remaining, key, fields);
+        next.removeWhere(
+          (field, _) =>
+              !boxKeys.contains(field) && !remaining.containsKey(field),
+        );
       }
     }
     _emit(next);
@@ -236,30 +257,37 @@ class _BlueprintSearchBarState extends State<BlueprintSearchBar> {
             return const LinearProgressIndicator(minHeight: 2);
           }
           // No search blueprint: show the list without search.
-          if (snapshot.hasError) return const SizedBox.shrink();
-          final fields = snapshot.requireData;
+          if (snapshot.hasError && !_isRecordSearch) {
+            return const SizedBox.shrink();
+          }
+          final fields = snapshot.data ?? const <SearchFilterField>[];
+          final recordField = _isRecordSearch ? _recordNameField(fields) : null;
           final nameField = _nameField(fields);
           final quick = fields
               .where((f) =>
                   _isInline(f, fields) &&
                   f.isVisible(_values) &&
+                  f.field != recordField?.field &&
                   // Name search is in the header (🔍) when there's one.
                   !(widget.headerSearch != null &&
                       f.isPlainText &&
                       f.field == nameField.field))
               .toList();
-          final hasBox = fields.any((f) => !_isInline(f, fields));
-          if (quick.isEmpty && !hasBox) return const SizedBox.shrink();
+          final hasBox = fields.any((f) => _isBoxField(f, fields));
+          if (!_isRecordSearch && quick.isEmpty && !hasBox) {
+            return const SizedBox.shrink();
+          }
           final activeInBox = fields
               .where((f) =>
-                  !_isInline(f, fields) && _values[f.field]?.isNotEmpty == true)
+                  _isBoxField(f, fields) &&
+                  _values[f.field]?.isNotEmpty == true)
               .length;
           final seen = <String>{};
           // One chip per field (a blueprint may list a field twice with
           // different visibility rules).
           final boxActive = [
             for (final f in fields)
-              if (!_isInline(f, fields) &&
+              if (_isBoxField(f, fields) &&
                   _values[f.field]?.isNotEmpty == true &&
                   seen.add(f.field))
                 f,
@@ -273,27 +301,46 @@ class _BlueprintSearchBarState extends State<BlueprintSearchBar> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Expanded(
-                      child: quick.isEmpty
-                          ? Align(
-                              alignment: AlignmentDirectional.centerStart,
-                              child: Text(
-                                activeInBox == 0
-                                    ? 'No filters applied'
-                                    : '$activeInBox filter${activeInBox == 1 ? '' : 's'} applied',
-                                style: Theme.of(context).textTheme.bodyMedium,
-                              ),
-                            )
-                          : _quickControls(fields, quick),
+                      child: _isRecordSearch
+                          ? recordField == null
+                              ? TextField(
+                                  focusNode: widget.recordSearchFocus,
+                                  decoration: searchFieldDecoration(
+                                    hint: widget.searchHint,
+                                    icon: Icons.search_rounded,
+                                  ),
+                                  onChanged: widget.onLocalTyping,
+                                )
+                              : _control(fields, recordField,
+                                  focusNode: widget.recordSearchFocus)
+                          : quick.isEmpty
+                              ? Align(
+                                  alignment: AlignmentDirectional.centerStart,
+                                  child: Text(
+                                    activeInBox == 0
+                                        ? 'No filters applied'
+                                        : '$activeInBox filter${activeInBox == 1 ? '' : 's'} applied',
+                                    style:
+                                        Theme.of(context).textTheme.bodyMedium,
+                                  ),
+                                )
+                              : _quickControls(fields, quick),
                     ),
                     if (hasBox) ...[
                       const SizedBox(width: 10),
                       _FilterButton(
                         active: activeInBox,
+                        showLabel: _isRecordSearch &&
+                            MediaQuery.sizeOf(context).width >= 600,
                         onPressed: () => _openFilterBox(fields),
                       ),
                     ],
                   ],
                 ),
+                if (_isRecordSearch && quick.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  _quickControls(fields, quick),
+                ],
                 if (boxActive.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 10),
@@ -390,7 +437,7 @@ class _BlueprintSearchBarState extends State<BlueprintSearchBar> {
   }
 
   Widget _control(List<SearchFilterField> fields, SearchFilterField field,
-      {bool autofocus = false}) {
+      {bool autofocus = false, FocusNode? focusNode}) {
     if (field.kind == SearchFieldKind.date && field.isText) {
       return SearchDateField(
         key: ValueKey('search-${field.field}'),
@@ -407,6 +454,7 @@ class _BlueprintSearchBarState extends State<BlueprintSearchBar> {
       return TextField(
         key: ValueKey('search-${field.field}'),
         controller: controller,
+        focusNode: focusNode,
         autofocus: autofocus && field.isText,
         textInputAction: TextInputAction.search,
         keyboardType: searchKeyboard(field),
@@ -472,7 +520,12 @@ class _BlueprintSearchBarState extends State<BlueprintSearchBar> {
 /// The ⚙ Filters button beside the quick filters, with a count badge;
 /// filled when filters in the box are applied.
 class _FilterButton extends StatelessWidget {
-  const _FilterButton({required this.active, required this.onPressed});
+  const _FilterButton({
+    required this.active,
+    required this.onPressed,
+    this.showLabel = false,
+  });
+  final bool showLabel;
   final int active;
   final VoidCallback onPressed;
 
@@ -495,12 +548,31 @@ class _FilterButton extends StatelessWidget {
           onTap: onPressed,
           child: Tooltip(
             message: 'Filters',
-            child: SizedBox(
-              width: 48,
-              height: 48,
-              child: Icon(Icons.tune_rounded,
-                  color: on ? Colors.white : AppColors.primary),
-            ),
+            child: showLabel
+                ? SizedBox(
+                    height: 48,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: Row(
+                        children: [
+                          Text('Filter',
+                              style: TextStyle(
+                                color: on ? Colors.white : AppColors.primary,
+                                fontWeight: FontWeight.w700,
+                              )),
+                          const SizedBox(width: 8),
+                          Icon(Icons.expand_more_rounded,
+                              color: on ? Colors.white : AppColors.primary),
+                        ],
+                      ),
+                    ),
+                  )
+                : SizedBox(
+                    width: 48,
+                    height: 48,
+                    child: Icon(Icons.tune_rounded,
+                        color: on ? Colors.white : AppColors.primary),
+                  ),
           ),
         ),
       ),

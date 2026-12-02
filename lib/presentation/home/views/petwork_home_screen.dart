@@ -34,6 +34,19 @@ class PetWorkHomeScreen extends StatelessWidget {
               builder: (context) => IconButton(
                   icon: const Icon(Icons.menu_rounded),
                   onPressed: () => Scaffold.of(context).openDrawer())),
+          actions: [
+            IconButton(
+              tooltip: 'Profile',
+              icon: const Icon(Icons.account_circle_outlined),
+              onPressed: () => Navigator.of(context).push<void>(
+                MaterialPageRoute(
+                  builder: (_) => Scaffold(
+                    appBar: AppBar(title: const Text('Profile')),
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
         drawer: AppDrawer(
           menuItems: session.menuItems,

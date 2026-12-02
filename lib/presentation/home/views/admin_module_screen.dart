@@ -89,6 +89,7 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
 
   /// Search-by-name in the header (🔍).
   final _headerSearch = HeaderSearchController();
+  final _recordSearchFocus = FocusNode();
 
   /// The page's blueprint, reused until the user refreshes.
   AdminModuleConfiguration? _configuration;
@@ -96,6 +97,9 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
   /// The last unfiltered result, used to narrow the list instantly while
   /// the user types (the server search then replaces it).
   AdminModuleData? _unfiltered;
+  AdminModuleData? _lastLoaded;
+  bool _usesTableLayout = false;
+  String _localRecordQuery = '';
 
   /// Bumped on refresh so the search bar reloads its blueprint too.
   int _refreshCount = 0;
@@ -111,7 +115,12 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
   String get _moduleCode => widget.item.code.trim().toLowerCase();
   bool get _isCategories => _moduleCode == 'categories';
   bool get _isOffers => _moduleCode == 'offers';
-  bool get _usesTableLayout => _isCategories || _isOffers;
+  bool get _isWalkInOrders => [widget.item.code, widget.item.name].any(
+        (value) => value
+            .toLowerCase()
+            .replaceAll(RegExp(r'[^a-z]'), '')
+            .contains('walkinorder'),
+      );
   String get _searchHint => _isCategories
       ? 'Search category name…'
       : _moduleCode == 'brands'
@@ -130,6 +139,7 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
   void dispose() {
     _cart?.removeListener(_onCartChanged);
     _headerSearch.dispose();
+    _recordSearchFocus.dispose();
     super.dispose();
   }
 
@@ -227,15 +237,23 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
     return data.then((value) {
       _configuration = value.configuration ?? _configuration;
       _ensureCart(_configuration);
+      _lastLoaded = value;
       if (unfiltered) _unfiltered = value;
-      return value;
+      final useTable = _configuration?.usesTableLayout == true;
+      if (mounted && useTable != _usesTableLayout) {
+        setState(() => _usesTableLayout = useTable);
+      }
+      return useTable && _localRecordQuery.isNotEmpty
+          ? narrowAdminData(value, _localRecordQuery)
+          : value;
     });
   }
 
   /// Instant feedback while typing: narrow the already loaded list by the
   /// text, before the server search (debounced) comes back.
-  void _narrowInstantly(String text) {
-    final base = _unfiltered;
+  void _narrowInstantly(String text, {bool localOnly = false}) {
+    if (localOnly) _localRecordQuery = text;
+    final base = localOnly ? _lastLoaded : _unfiltered;
     if (base == null) return;
     setState(() {
       _data = Future.value(narrowAdminData(base, text));
@@ -245,6 +263,7 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
   /// Reloads everything from the server, blueprints included.
   Future<void> _refresh() {
     _configuration = null;
+    _localRecordQuery = '';
     _refreshCount++;
     _reloadRecords();
     return _data.then((_) {}, onError: (_) {});
@@ -309,8 +328,9 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
     );
     final body = RefreshIndicator(onRefresh: _refresh, child: records);
     return Scaffold(
+      backgroundColor: _usesTableLayout ? AppColors.primarySoft : null,
       appBar: AppBar(
-        title: _canSearch
+        title: _canSearch && !_usesTableLayout
             ? HeaderSearchTitle(
                 title: Text(widget.item.name),
                 controller: _headerSearch,
@@ -324,13 +344,17 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
           ? Column(
               children: [
                 BlueprintSearchBar(
-                  key: ValueKey('search-$_refreshCount'),
+                  key: ValueKey('search-$_refreshCount-$_usesTableLayout'),
                   load: () async =>
                       await widget.loadSearchFields!() ?? const [],
                   values: _filters,
                   searchHint: _searchHint,
                   onTyping: _narrowInstantly,
-                  headerSearch: _headerSearch,
+                  onLocalTyping: (text) =>
+                      _narrowInstantly(text, localOnly: true),
+                  headerSearch: _usesTableLayout ? null : _headerSearch,
+                  recordSearchFocus:
+                      _usesTableLayout ? _recordSearchFocus : null,
                   onChanged: (values) {
                     _filters = values;
                     _reloadRecords();
@@ -347,6 +371,42 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
     if (data.records.isEmpty) {
       return _pullable(Center(
           child: Text(_isOffers ? 'Nothing here yet.' : 'No records found.')));
+    }
+    if (data.configuration?.usesTableLayout == true) {
+      final config = data.configuration!;
+      final products = {
+        for (final item
+            in data.catalogProducts ?? data.products ?? const <AdminProduct>[])
+          item.record: item,
+      };
+      final openProduct = products.isEmpty || _runningAction
+          ? null
+          : _tableProductOpener(config);
+      return LayoutBuilder(builder: (context, constraints) {
+        final columns = data.columns
+            .where(
+                (column) => constraints.maxWidth >= 600 || column.showOnMobile)
+            .toList(growable: false);
+        if (columns.isEmpty) {
+          return _pullable(
+              const Center(child: Text('No display fields configured.')));
+        }
+        return BlueprintRecordCards(
+          columns: columns,
+          records: data.records,
+          cell: _cell,
+          textOf: (record, column) => _displayValue(record, column.field),
+          actions: (record) =>
+              _recordActions(config, record, products[record]?.product),
+          hasCreateButton: _canCreate && config.createAction != null,
+          onOpen: openProduct == null
+              ? null
+              : (record) {
+                  final item = products[record];
+                  if (item != null) openProduct(item);
+                },
+        );
+      });
     }
     final products = data.products;
     if (products != null) {
@@ -407,24 +467,33 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
   }
 
   Widget _nonProductRecords(AdminModuleData data) {
-    final isWide = MediaQuery.sizeOf(context).width >= 600;
+    final width = MediaQuery.sizeOf(context).width;
+    final isWide = width >= 600;
+    Widget actions(Map<String, dynamic> record) => _rowActions(
+          data.configuration,
+          record,
+          availableWidth: (width * 0.5).clamp(0.0, 260.0).toDouble(),
+        );
     final columns = data.columns
         .where((column) => isWide || column.showOnMobile)
         .toList(growable: false);
     if (columns.isEmpty) {
       return const Center(child: Text('No display fields configured.'));
     }
-    if (_usesTableLayout &&
-        isWide &&
-        data.configuration?.blueprint['defaultDisplayMode'] == 'table') {
-      return _recordTable(data, columns);
+    if (!isWide && _isWalkInOrders) {
+      return WalkInOrderList(
+        columns: columns,
+        records: data.records,
+        textOf: (record, column) => _displayValue(record, column.field),
+        actions: actions,
+      );
     }
     return RecordCardList(
       columns: columns,
       records: data.records,
       cell: _cell,
       textOf: (record, column) => _displayValue(record, column.field),
-      actions: (record) => _rowActions(data.configuration, record),
+      actions: actions,
     );
   }
 
@@ -443,15 +512,22 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
       itemCount: products.length,
       itemBuilder: (context, index) {
         final item = products[index];
-        return CatalogProductCard(
-          product: item.product,
-          imageBytes: item.imageBytes,
-          onTap: config != null && edit != null && !_runningAction
-              ? () => _runRowAction(config, item.record, edit)
-              : null,
-          actions: config?.rowActions.isNotEmpty == true
-              ? _rowActions(config, item.record, plain: true)
-              : null,
+        return LayoutBuilder(
+          builder: (context, constraints) => CatalogProductCard(
+            product: item.product,
+            imageBytes: item.imageBytes,
+            onTap: config != null && edit != null && !_runningAction
+                ? () => _runRowAction(config, item.record, edit)
+                : null,
+            actions: config?.rowActions.isNotEmpty == true
+                ? _rowActions(
+                    config,
+                    item.record,
+                    availableWidth: constraints.maxWidth - 24,
+                    plain: true,
+                  )
+                : null,
+          ),
         );
       },
     );
@@ -564,7 +640,15 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
     final cartAction = _cartHeaderAction(_configuration);
     final label = cartAction?['displayName']?.toString().trim();
     return [
-      if (_canSearch) HeaderSearchButton(controller: _headerSearch),
+      if (_canSearch)
+        if (_usesTableLayout)
+          IconButton(
+            tooltip: 'Search',
+            onPressed: () => _recordSearchFocus.requestFocus(),
+            icon: const Icon(Icons.search_rounded),
+          )
+        else
+          HeaderSearchButton(controller: _headerSearch),
       if (cart != null && cartAction != null) ...[
         TextButton.icon(
           onPressed: _openCart,
@@ -655,15 +739,70 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
     );
   }
 
-  Widget _recordTable(AdminModuleData data, List<AdminModuleColumn> columns) {
-    final count = data.configuration?.rowActions.length ?? 0;
-    return RecordTableView(
-      columns: columns,
-      records: data.records,
-      cell: _cell,
-      textOf: (record, column) => _displayValue(record, column.field),
-      actions: (record) => _rowActions(data.configuration, record),
-      actionsWidth: count > 3 ? 48.0 : count * 44.0,
+  List<Widget> _recordActions(
+    AdminModuleConfiguration config,
+    Map<String, dynamic> record,
+    Product? product,
+  ) =>
+      [
+        for (final action in config.rowActions)
+          if (action.name == 'addtocart' && _cart != null && product != null)
+            _recordCartAction(product, action)
+          else
+            Tooltip(
+              message: action.label,
+              excludeFromSemantics: true,
+              child: TextButton(
+                style: TextButton.styleFrom(
+                  textStyle: const TextStyle(fontWeight: FontWeight.w800),
+                ),
+                onPressed: _runningAction || !_canRunAction(action)
+                    ? null
+                    : () => _runRowAction(config, record, action),
+                child: Text(action.label),
+              ),
+            ),
+      ];
+
+  ValueChanged<AdminProduct>? _tableProductOpener(
+      AdminModuleConfiguration config) {
+    final viewDefinition = config.rowAction('view', includeHidden: true);
+    final edit = config.rowActions
+        .where((action) =>
+            action.isEdit &&
+            action.blueprintApi != null &&
+            _canRunAction(action))
+        .firstOrNull;
+    final action = edit ??
+        (viewDefinition == null ? null : AdminRowAction(viewDefinition));
+    final useProductPage = _cartCatalog != null &&
+        viewDefinition != null &&
+        !widget.item.isProductManagement;
+    final canOpen = action != null && _canRunAction(action);
+    if (!useProductPage && !canOpen) return null;
+    return (item) {
+      if (useProductPage && item.product.upc != null) {
+        _openProductPage(item);
+      } else if (canOpen) {
+        _runRowAction(config, item.record, action);
+      }
+    };
+  }
+
+  Widget _recordCartAction(
+    Product product,
+    AdminRowAction action,
+  ) {
+    final cart = _cart!;
+    final upc = product.upc;
+    final quantity = cart.quantityFor(upc);
+    return ProductCartAction(
+      label: action.label,
+      quantity: quantity,
+      isUpdating: cart.isUpdating(upc) || cart.isLoading,
+      onAdd: () => _changeCartQuantity(product, 1),
+      onIncrease: () => _changeCartQuantity(product, quantity + 1),
+      onDecrease: () => _changeCartQuantity(product, quantity - 1),
     );
   }
 
@@ -677,17 +816,29 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
               overflow: TextOverflow.ellipsis,
             );
 
+  IconData? _actionIcon(AdminRowAction action, {bool plain = false}) {
+    if (action.isDelete) return Icons.delete_outline_rounded;
+    if (action.isView) return Icons.visibility_outlined;
+    if (action.isEdit || action.blueprintApi != null) {
+      return plain ? Icons.edit_outlined : Icons.edit_rounded;
+    }
+    return null;
+  }
+
   Widget _rowActions(
     AdminModuleConfiguration? config,
     Map<String, dynamic> record, {
-    double? availableWidth,
+    required double availableWidth,
     bool plain = false,
   }) {
     if (config == null) return const SizedBox.shrink();
     final actions = config.rowActions.toList(growable: false);
     if (actions.isEmpty) return const SizedBox.shrink();
-    if (actions.length > 3 ||
-        (availableWidth != null && availableWidth < actions.length * 48)) {
+    final minimumWidth = actions.fold(
+      0.0,
+      (width, action) => width + (_actionIcon(action) == null ? 80 : 44),
+    );
+    if (actions.length > 3 || availableWidth < minimumWidth) {
       return PopupMenuButton<AdminRowAction>(
         tooltip: 'Row actions',
         enabled: !_runningAction,
@@ -702,39 +853,61 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
         ],
       );
     }
-    return Row(mainAxisSize: MainAxisSize.min, children: [
-      for (final action in actions)
-        IconButton(
-          tooltip: _canRunAction(action)
-              ? action.label
-              : '${action.label} unavailable',
-          iconSize: 20,
-          visualDensity: VisualDensity.compact,
-          style: IconButton.styleFrom(
-            backgroundColor: plain
-                ? Colors.transparent
-                : action.isDelete
-                    ? const Color(0xFFFDECEA)
-                    : AppColors.primaryTint,
-            foregroundColor:
-                action.isDelete ? const Color(0xFFC0392B) : AppColors.primary,
-            shape:
-                RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-          ),
-          icon: Icon(
-            action.isDelete
-                ? Icons.delete_outline_rounded
-                : action.isView
-                    ? Icons.visibility_outlined
-                    : action.isEdit || action.blueprintApi != null
-                        ? (plain ? Icons.edit_outlined : Icons.edit_rounded)
-                        : Icons.play_arrow_rounded,
-          ),
-          onPressed: _runningAction || !_canRunAction(action)
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: availableWidth),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: actions.map((action) {
+          final icon = _actionIcon(action, plain: plain);
+          final available = _canRunAction(action);
+          final tooltip =
+              available ? action.label : '${action.label} unavailable';
+          final onPressed = _runningAction || !available
               ? null
-              : () => _runRowAction(config, record, action),
-        ),
-    ]);
+              : () => _runRowAction(config, record, action);
+          if (icon == null) {
+            return Flexible(
+              child: Tooltip(
+                message: tooltip,
+                excludeFromSemantics: available,
+                child: TextButton(
+                  onPressed: onPressed,
+                  style: TextButton.styleFrom(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  ),
+                  child: Text(
+                    action.label,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+              ),
+            );
+          }
+          return IconButton(
+            tooltip: tooltip,
+            iconSize: 20,
+            visualDensity: VisualDensity.compact,
+            style: IconButton.styleFrom(
+              backgroundColor: plain
+                  ? Colors.transparent
+                  : action.isDelete
+                      ? const Color(0xFFFDECEA)
+                      : AppColors.primaryTint,
+              foregroundColor:
+                  action.isDelete ? const Color(0xFFC0392B) : AppColors.primary,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+            icon: Icon(icon),
+            onPressed: onPressed,
+          );
+        }).toList(growable: false),
+      ),
+    );
   }
 
   bool _canRunAction(AdminRowAction action) {
@@ -933,9 +1106,14 @@ class _AdminThumbnail extends StatelessWidget {
 AdminModuleData narrowAdminData(AdminModuleData data, String text) {
   final q = text.trim().toLowerCase();
   if (q.isEmpty) return data;
-  bool matches(Map record) => record.values
-      .any((value) => value is String && value.toLowerCase().contains(q));
-  final products = data.products;
+  bool contains(Object? value) => switch (value) {
+        Map() => value.values.any(contains),
+        List() => value.any(contains),
+        String() || num() => value.toString().toLowerCase().contains(q),
+        _ => false,
+      };
+  bool matches(Map record) => contains(record);
+  final products = data.products ?? data.catalogProducts;
   if (products != null) {
     final kept = products
         .where((p) =>
@@ -945,7 +1123,8 @@ AdminModuleData narrowAdminData(AdminModuleData data, String text) {
       columns: data.columns,
       records: [for (final p in kept) p.record],
       configuration: data.configuration,
-      products: kept,
+      products: data.products == null ? null : kept,
+      catalogProducts: data.catalogProducts == null ? null : kept,
     );
   }
   return AdminModuleData(

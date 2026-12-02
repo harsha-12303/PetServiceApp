@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import '../../api/api_exception.dart' show extractErrorMessage;
 import '../../core/errors/app_exception.dart';
 import '../../core/network/api_config.dart';
 import '../../domain/repositories/admin_module_repository.dart';
@@ -229,6 +230,75 @@ class CatalogRemoteDataSource {
   }
 
   Future<List<dynamic>> getCartItems(String bearerToken) async {
+    final payload = await _getCartPayload(bearerToken);
+    final records = _cartRecords(payload);
+    if (records != null) return records;
+    throw const AppException('The server returned an invalid cart.');
+  }
+
+  Future<void> placeOrder({
+    required String bearerToken,
+    required String name,
+    required String mobileNumber,
+  }) async {
+    final payload = await _getCartPayload(bearerToken);
+    final cartId = _cartId(payload);
+    if (cartId == null) {
+      throw const AppException('The server did not return a cart ID.');
+    }
+    if (_cartRecords(payload)?.isEmpty == true) {
+      throw const AppException('Your cart is empty.');
+    }
+    final base = Uri.tryParse(ApiConfig.checkoutBaseUrl);
+    if (base == null ||
+        !const {'http', 'https'}.contains(base.scheme) ||
+        base.host.isEmpty ||
+        base.userInfo.isNotEmpty) {
+      throw const AppException('The checkout server URL is invalid.');
+    }
+    final response = await _request(
+      'POST',
+      base.resolve('/orders/api/storecart/checkout'),
+      bearerToken,
+      body: {
+        'cartId': cartId,
+        'name': name,
+        'mobileNumber': mobileNumber,
+        'paymentMode': 'CASH',
+      },
+    );
+    if (response.statusCode >= 200 && response.statusCode < 300) return;
+    Object? error;
+    try {
+      error = jsonDecode(response.body);
+    } on FormatException {
+      // Fall through to the HTTP status.
+    }
+    throw AppException(extractErrorMessage(error, response.statusCode));
+  }
+
+  String? _cartId(Object? payload) {
+    if (payload is List) {
+      return payload.map(_cartId).whereType<String>().firstOrNull;
+    }
+    if (payload is! Map) return null;
+    final id = payload['cartId'];
+    if (id is String && id.trim().isNotEmpty) return id.trim();
+    return _cartEnvelopeKeys
+        .map((key) => _cartId(payload[key]))
+        .whereType<String>()
+        .firstOrNull;
+  }
+
+  static const _cartEnvelopeKeys = [
+    'data',
+    'cart',
+    'records',
+    'items',
+    'cartItems'
+  ];
+
+  Future<Object?> _getCartPayload(String bearerToken) async {
     final uri = _endpoint(
       _actionEndpoint('cart', 'dataApi', row: false) ?? _headerCartDataApi(),
       '/orders/platform/{version}/api/cart',
@@ -247,15 +317,13 @@ class CatalogRemoteDataSource {
       }
       throw AppException('Could not load cart (HTTP ${response.statusCode}).');
     }
-    final records = _cartRecords(payload);
-    if (records != null) return records;
-    throw const AppException('The server returned an invalid cart.');
+    return payload;
   }
 
   List<dynamic>? _cartRecords(Object? payload) {
     if (payload is List) return payload;
     if (payload is! Map) return null;
-    for (final key in const ['records', 'items', 'cartItems', 'data']) {
+    for (final key in const ['records', 'items', 'cartItems', 'data', 'cart']) {
       final value = payload[key];
       if (value is List) return value;
       if (value is Map) {

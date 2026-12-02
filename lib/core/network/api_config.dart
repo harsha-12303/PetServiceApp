@@ -1,7 +1,9 @@
 abstract final class ApiConfig {
   static const baseUrl =
-      'https://volunteer-campaign-infrastructure-satisfaction.trycloudflare.com';
+      'https://cameras-tradition-dem-occasionally.trycloudflare.com';
   static const platformVersion = 'v1';
+  static const checkoutBaseUrl =
+      String.fromEnvironment('CHECKOUT_BASE_URL', defaultValue: baseUrl);
 
   /// Keeps full external image URLs (for example Google Cloud Storage) intact.
   /// Relative image paths still resolve through the configured backend host.

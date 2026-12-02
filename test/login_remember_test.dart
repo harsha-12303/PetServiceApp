@@ -70,15 +70,15 @@ void main() {
   testWidgets('the saved login fills the form next time', (tester) async {
     await _pump(
         tester,
-        _Store(const SavedCredentials(
-            email: 'admin@x.com', password: 'secret')));
+        _Store(
+            const SavedCredentials(email: 'admin@x.com', password: 'secret')));
     expect(_field(tester, 0), 'admin@x.com');
     expect(_field(tester, 1), 'secret');
   });
 
   testWidgets('unticking Remember me forgets the login', (tester) async {
-    final store = _Store(
-        const SavedCredentials(email: 'old@x.com', password: 'old'));
+    final store =
+        _Store(const SavedCredentials(email: 'old@x.com', password: 'old'));
     await _pump(tester, store);
     await tester.tap(find.text('Remember me'));
     await tester.pump();
@@ -87,7 +87,7 @@ void main() {
     expect(store.saved, isNull);
   });
 
-  testWidgets('dashboard is plain: no welcome card', (tester) async {
+  testWidgets('the home screen opens the Profile page', (tester) async {
     await _pump(tester, _Store());
     await tester.enterText(find.byType(TextFormField).first, 'admin@x.com');
     await tester.enterText(find.byType(TextFormField).last, 'secret');
@@ -95,5 +95,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('Welcome to PetWork'), findsNothing);
     expect(find.byIcon(Icons.menu_rounded), findsOneWidget);
+    await tester.tap(find.byTooltip('Profile'));
+    await tester.pumpAndSettle();
+    expect(find.text('Profile'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Profile'), findsOneWidget);
   });
 }

@@ -5,6 +5,14 @@ abstract interface class ConfigurableOrderCatalog {
   CatalogRepository forModule(AdminModuleConfiguration configuration);
 }
 
+abstract interface class StoreCheckout {
+  Future<void> placeOrder({
+    required String bearerToken,
+    required String name,
+    required String mobileNumber,
+  });
+}
+
 abstract class CatalogRepository {
   Future<List<Product>> getProducts({
     required String bearerToken,
