@@ -70,16 +70,33 @@ class CatalogRepositoryImpl
       );
 
   @override
-  Future<void> placeOrder({
+  Future<StoreCheckoutResult> placeOrder({
     required String bearerToken,
     required String name,
     required String mobileNumber,
+    StorePaymentMode paymentMode = StorePaymentMode.cash,
   }) =>
       _remote.placeOrder(
         bearerToken: bearerToken,
         name: name,
         mobileNumber: mobileNumber,
+        paymentMode: paymentMode,
       );
+
+  @override
+  Future<String?> getOrderPaymentStatus({
+    required String bearerToken,
+    required String key,
+  }) =>
+      _remote.getOrderPaymentStatus(bearerToken: bearerToken, key: key);
+
+  @override
+  Future<void> cancelPayment({
+    required String bearerToken,
+    required String orderNumber,
+  }) =>
+      _remote.cancelPayment(
+          bearerToken: bearerToken, orderNumber: orderNumber);
 
   @override
   Future<List<CartItem>> getCartItems({required String bearerToken}) async {

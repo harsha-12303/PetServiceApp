@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import '../../api/api_exception.dart' show extractErrorMessage;
 import '../../core/errors/app_exception.dart';
 import '../../core/network/api_config.dart';
+import '../../domain/entities/store_checkout.dart';
 import '../../domain/repositories/admin_module_repository.dart';
 
 class CatalogRemoteDataSource {
@@ -236,10 +237,11 @@ class CatalogRemoteDataSource {
     throw const AppException('The server returned an invalid cart.');
   }
 
-  Future<void> placeOrder({
+  Future<StoreCheckoutResult> placeOrder({
     required String bearerToken,
     required String name,
     required String mobileNumber,
+    StorePaymentMode paymentMode = StorePaymentMode.cash,
   }) async {
     final payload = await _getCartPayload(bearerToken);
     final cartId = _cartId(payload);
@@ -249,6 +251,82 @@ class CatalogRemoteDataSource {
     if (_cartRecords(payload)?.isEmpty == true) {
       throw const AppException('Your cart is empty.');
     }
+    final response = await _request(
+      'POST',
+      _checkoutBase().resolve('/orders/api/storecart/checkout'),
+      bearerToken,
+      body: {
+        'cartId': cartId,
+        'name': name,
+        'mobileNumber': mobileNumber,
+        'paymentMode': paymentMode.apiValue,
+      },
+    );
+    final reply = _decodeOrNull(response.body);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw AppException(extractErrorMessage(reply, response.statusCode));
+    }
+    return _checkoutResult(reply);
+  }
+
+  /// GET /orders/api/orders/{orderNumber}/payment-status and returns the
+  /// order's payment status (e.g. "PAID").
+  Future<String?> getOrderPaymentStatus({
+    required String bearerToken,
+    required String key,
+  }) async {
+    final response = await _request(
+      'GET',
+      _checkoutBase().resolve(
+          '/orders/api/orders/${Uri.encodeComponent(key)}/payment-status'),
+      bearerToken,
+    );
+    final payload = _decodeOrNull(response.body);
+    final status = response.statusCode;
+    if (const {400, 404, 405, 422}.contains(status)) {
+      throw OrderLookupRejected(extractErrorMessage(payload, status), status);
+    }
+    if (status < 200 || status >= 300) {
+      throw AppException(extractErrorMessage(payload, status));
+    }
+    // The body may be a bare status: "PAID" (JSON string) or PAID (text).
+    if (payload is String) return _text(payload);
+    if (payload == null && !response.body.trimLeft().startsWith('{')) {
+      return _text(response.body);
+    }
+    if (payload is Map && payload['data'] is String) {
+      return _text(payload['data']);
+    }
+    final order = _unwrapOrder(payload);
+    if (order == null) return null;
+    final payment = order['payment'];
+    final paidFlag = order['paid'] ?? order['isPaid'];
+    return _text(order['paymentStatus']) ??
+        _text(order['payment_status']) ??
+        (payment is Map
+            ? _text(payment['status']) ?? _text(payment['paymentStatus'])
+            : _text(payment)) ??
+        _text(order['status']) ??
+        (paidFlag == true ? 'PAID' : null);
+  }
+
+  /// POST /orders/api/orders/{orderNumber}/cancel-payment (no body).
+  Future<void> cancelPayment({
+    required String bearerToken,
+    required String orderNumber,
+  }) async {
+    final response = await _request(
+      'POST',
+      _checkoutBase().resolve(
+          '/orders/api/orders/${Uri.encodeComponent(orderNumber)}/cancel-payment'),
+      bearerToken,
+    );
+    if (response.statusCode >= 200 && response.statusCode < 300) return;
+    throw AppException(extractErrorMessage(
+        _decodeOrNull(response.body), response.statusCode));
+  }
+
+  Uri _checkoutBase() {
     final base = Uri.tryParse(ApiConfig.checkoutBaseUrl);
     if (base == null ||
         !const {'http', 'https'}.contains(base.scheme) ||
@@ -256,25 +334,111 @@ class CatalogRemoteDataSource {
         base.userInfo.isNotEmpty) {
       throw const AppException('The checkout server URL is invalid.');
     }
-    final response = await _request(
-      'POST',
-      base.resolve('/orders/api/storecart/checkout'),
-      bearerToken,
-      body: {
-        'cartId': cartId,
-        'name': name,
-        'mobileNumber': mobileNumber,
-        'paymentMode': 'CASH',
-      },
-    );
-    if (response.statusCode >= 200 && response.statusCode < 300) return;
-    Object? error;
+    return base;
+  }
+
+  static Object? _decodeOrNull(String body) {
+    if (body.trim().isEmpty) return null;
     try {
-      error = jsonDecode(response.body);
+      return jsonDecode(body);
     } on FormatException {
-      // Fall through to the HTTP status.
+      return null;
     }
-    throw AppException(extractErrorMessage(error, response.statusCode));
+  }
+
+  static String? _text(Object? value) {
+    if (value == null) return null;
+    final text = '$value'.trim();
+    return text.isEmpty ? null : text;
+  }
+
+  static num? _number(Object? value) =>
+      value is num ? value : num.tryParse('${value ?? ''}'.trim());
+
+  /// Unwraps `{data: …}`, `{record: …}` and `{records: [ … ]}` envelopes.
+  static Map? _unwrapOrder(Object? payload) {
+    var current = payload;
+    for (var depth = 0; depth < 4; depth++) {
+      if (current is List) {
+        current = current.isEmpty ? null : current.first;
+        continue;
+      }
+      if (current is! Map) return null;
+      if (current.containsKey('paymentStatus') ||
+          current.containsKey('payment_status') ||
+          current.containsKey('payment')) {
+        return current;
+      }
+      final inner = current['data'] ?? current['record'] ?? current['records'];
+      if (inner is! Map && inner is! List) return current;
+      current = inner;
+    }
+    return current is Map ? current : null;
+  }
+
+  static StoreCheckoutResult _checkoutResult(Object? reply) {
+    final root = reply is Map ? reply : const {};
+    final scopes = <Map>[
+      root,
+      if (root['data'] is Map) root['data'] as Map,
+      if (root['order'] is Map) root['order'] as Map,
+    ];
+
+    String? first(List<String> keys) {
+      for (final scope in scopes) {
+        for (final key in keys) {
+          final value = _text(scope[key]);
+          if (value != null) return value;
+        }
+      }
+      return null;
+    }
+
+    final lookupKeys = <String>[];
+    for (final scope in scopes) {
+      for (final key in const ['orderId', 'id', '_id', 'orderNumber', 'orderNo']) {
+        final value = _text(scope[key]);
+        if (value != null && !lookupKeys.contains(value)) lookupKeys.add(value);
+      }
+    }
+
+    return StoreCheckoutResult(
+      orderNumber:
+          first(const ['orderNumber', 'orderNo', 'orderCode', 'orderId', 'id']),
+      paymentMode: StorePaymentMode.tryParse(first(const ['paymentMode'])),
+      upiQr: _upiQr(root['upiQr'] ??
+          (root['data'] is Map ? (root['data'] as Map)['upiQr'] : null)),
+      lookupKeys: lookupKeys,
+    );
+  }
+
+  static UpiQr? _upiQr(Object? value) {
+    if (value is! Map) return null;
+    final imageUrl = _text(value['imageUrl']) ??
+        _text(value['image']) ??
+        _text(value['qrImageUrl']) ??
+        _text(value['url']);
+    if (imageUrl == null) return null;
+    final now = DateTime.now();
+    final seconds = _number(value['expiresInSeconds']);
+    DateTime? deadline;
+    int? totalSeconds;
+    if (seconds != null && seconds > 0) {
+      // Relative expiry is immune to device clock skew.
+      deadline = now.add(Duration(milliseconds: (seconds * 1000).round()));
+      totalSeconds = seconds.round();
+    } else if (DateTime.tryParse('${value['expiresAt'] ?? ''}')
+        case final expiresAt?) {
+      deadline = expiresAt.toLocal();
+      final left = deadline.difference(now).inSeconds;
+      totalSeconds = left > 0 ? left : null;
+    }
+    return UpiQr(
+      imageUrl: imageUrl,
+      amount: _number(value['amount']),
+      deadline: deadline,
+      totalSeconds: totalSeconds,
+    );
   }
 
   String? _cartId(Object? payload) {
