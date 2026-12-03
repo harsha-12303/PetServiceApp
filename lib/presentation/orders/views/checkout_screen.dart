@@ -1,14 +1,18 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../core/errors/app_exception.dart';
 import '../../../core/network/api_config.dart';
+import '../../../core/utils/currency_format.dart';
 import '../../../domain/entities/models.dart';
 import '../../../domain/repositories/catalog_repository.dart';
 import '../../../domain/usecases/add_to_cart_use_case.dart';
 import '../../../domain/usecases/get_cart_items_use_case.dart';
 import '../viewmodels/cart_view_model.dart';
+import 'upi_payment_screen.dart';
 
 class CheckoutScreen extends StatefulWidget {
   const CheckoutScreen({
@@ -31,7 +35,11 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   final _name = TextEditingController();
   final _phone = TextEditingController();
   bool _placingOrder = false;
-  bool _orderPlaced = false;
+  StorePaymentMode _paymentMode = StorePaymentMode.cash;
+
+  /// Set once the order is placed (and, for ONLINE, paid).
+  _PlacedOrder? _placed;
+  bool get _orderPlaced => _placed != null;
 
   @override
   void initState() {
@@ -79,17 +87,21 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     }
     FocusScope.of(context).unfocus();
     final catalog = widget.catalogRepository;
+    final mode = _paymentMode;
+    final name = _name.text.trim();
+    final total = _total(_cart.items);
+    StoreCheckoutResult? result;
     setState(() => _placingOrder = true);
     try {
       if (catalog is! StoreCheckout) {
         throw const AppException('Checkout is unavailable.');
       }
-      await (catalog as StoreCheckout).placeOrder(
+      result = await (catalog as StoreCheckout).placeOrder(
         bearerToken: widget.bearerToken,
-        name: _name.text.trim(),
+        name: name,
         mobileNumber: _phone.text.trim(),
+        paymentMode: mode,
       );
-      if (mounted) setState(() => _orderPlaced = true);
     } on Exception catch (error) {
       if (!mounted) return;
       final message = error is AppException
@@ -100,7 +112,43 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     } finally {
       if (mounted) setState(() => _placingOrder = false);
     }
-    if (_orderPlaced) await _cart.load(widget.bearerToken);
+    if (result == null || !mounted) return;
+    final placed = _PlacedOrder(
+      orderNumber: result.orderNumber,
+      total: total,
+      customerName: name,
+      // The reply's paymentMode may be null; fall back to the chosen mode.
+      paymentMode: result.paymentMode ?? mode,
+    );
+    final qr = result.upiQr;
+    if (mode != StorePaymentMode.online || qr == null) {
+      setState(() => _placed = placed);
+      await _cart.load(widget.bearerToken);
+      return;
+    }
+    // ONLINE with a QR: the server cart is now empty, so refresh it.
+    unawaited(_cart.load(widget.bearerToken));
+    final outcome = await Navigator.of(context).push<UpiPaymentOutcome>(
+      MaterialPageRoute(
+        builder: (_) => UpiPaymentScreen(
+          bearerToken: widget.bearerToken,
+          checkout: catalog as StoreCheckout,
+          qr: qr,
+          amount: qr.amount ?? total,
+          orderNumber: result!.orderNumber,
+          lookupKeys: result.lookupKeys,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (outcome == UpiPaymentOutcome.paid) {
+      setState(() => _placed = placed);
+      return;
+    }
+    // Cancelled (or left after the QR expired): leave checkout and reload
+    // the cart from the server.
+    unawaited(_cart.load(widget.bearerToken));
+    Navigator.of(context).pop();
   }
 
   /// Horizontal padding that centres content on tablets; null on phones.
@@ -127,6 +175,13 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         onDecrease: (item) => _changeQuantity(item, item.quantity - 1),
       );
 
+  Widget _paymentPanel() => _PaymentPanel(
+        selected: _paymentMode,
+        onChanged: _placingOrder
+            ? null
+            : (mode) => setState(() => _paymentMode = mode),
+      );
+
   Widget _content(num total) => LayoutBuilder(builder: (context, constraints) {
         final width = constraints.maxWidth;
         final gutter = _tabletGutter(width);
@@ -142,7 +197,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
               const SizedBox(height: 12),
               _BillPanel(total: total),
               const SizedBox(height: 12),
-              const _PaymentPanel(),
+              _paymentPanel(),
             ],
           );
         }
@@ -162,7 +217,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                   const SizedBox(height: 16),
                   _BillPanel(total: total),
                   const SizedBox(height: 16),
-                  const _PaymentPanel(),
+                  _paymentPanel(),
                 ]),
               ),
             ]),
@@ -177,7 +232,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           const SizedBox(height: 16),
           _BillPanel(total: total),
           const SizedBox(height: 16),
-          const _PaymentPanel(),
+          _paymentPanel(),
         ]);
       });
 
@@ -197,7 +252,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           ),
         ),
         body: _orderPlaced
-            ? const Center(child: Text('Order placed successfully.'))
+            ? _OrderPlacedView(order: _placed!)
             : _cart.isLoading
                 ? const Center(
                     child: CircularProgressIndicator(color: AppColors.primary))
@@ -452,7 +507,9 @@ class _BillPanel extends StatelessWidget {
 }
 
 class _PaymentPanel extends StatelessWidget {
-  const _PaymentPanel();
+  const _PaymentPanel({required this.selected, required this.onChanged});
+  final StorePaymentMode selected;
+  final ValueChanged<StorePaymentMode>? onChanged;
 
   @override
   Widget build(BuildContext context) => _Panel(
@@ -462,28 +519,125 @@ class _PaymentPanel extends StatelessWidget {
             title: 'Payment mode',
           ),
           const SizedBox(height: 12),
-          Container(
-            padding: const EdgeInsets.all(9),
-            decoration: BoxDecoration(
-              color: AppColors.primaryTint,
-              border: Border.all(color: AppColors.primary),
-              borderRadius: BorderRadius.circular(6),
-            ),
-            child: const Row(children: [
-              Icon(Icons.radio_button_checked,
-                  color: AppColors.primary, size: 16),
-              SizedBox(width: 10),
-              Icon(Icons.payments_outlined, color: AppColors.primary, size: 18),
-              SizedBox(width: 10),
-              Expanded(
-                child: Text('CASH',
-                    style:
-                        TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-              ),
-            ]),
+          _option(
+            mode: StorePaymentMode.cash,
+            label: 'CASH',
+            hint: 'Paid in cash at the counter',
+            icon: Icons.payments_outlined,
+            accent: _cashGreen,
+          ),
+          const SizedBox(height: 8),
+          _option(
+            mode: StorePaymentMode.online,
+            label: 'ONLINE',
+            hint: 'Customer scans a UPI QR, shown after placing the order',
+            icon: Icons.qr_code_2,
+            accent: AppColors.primary,
           ),
         ]),
       );
+
+  Widget _option({
+    required StorePaymentMode mode,
+    required String label,
+    required String hint,
+    required IconData icon,
+    required Color accent,
+  }) {
+    final isSelected = selected == mode;
+    final onChanged = this.onChanged;
+    return Semantics(
+      selected: isSelected,
+      button: true,
+      child: InkWell(
+        onTap: onChanged == null ? null : () => onChanged(mode),
+        borderRadius: BorderRadius.circular(6),
+        child: Container(
+          padding: const EdgeInsets.all(9),
+          decoration: BoxDecoration(
+            color: isSelected ? accent.withValues(alpha: 0.08) : AppColors.card,
+            border: Border.all(color: isSelected ? accent : AppColors.border),
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Row(children: [
+            Icon(
+                isSelected
+                    ? Icons.radio_button_checked
+                    : Icons.radio_button_unchecked,
+                color: isSelected ? accent : AppColors.textMuted,
+                size: 16),
+            const SizedBox(width: 10),
+            Icon(icon, color: accent, size: 18),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(label,
+                      style: const TextStyle(
+                          fontSize: 12, fontWeight: FontWeight.w700)),
+                  Text(hint,
+                      style: const TextStyle(
+                          fontSize: 11, color: AppColors.textMuted)),
+                ],
+              ),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+const _cashGreen = Color(0xFF15803D);
+
+class _PlacedOrder {
+  const _PlacedOrder({
+    required this.orderNumber,
+    required this.total,
+    required this.customerName,
+    required this.paymentMode,
+  });
+  final String? orderNumber;
+  final num total;
+  final String customerName;
+  final StorePaymentMode paymentMode;
+}
+
+class _OrderPlacedView extends StatelessWidget {
+  const _OrderPlacedView({required this.order});
+  final _PlacedOrder order;
+
+  @override
+  Widget build(BuildContext context) {
+    final paidHow = order.paymentMode == StorePaymentMode.online
+        ? 'paid online (UPI)'
+        : 'paid in cash';
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Icon(Icons.check_circle, color: _cashGreen, size: 64),
+          const SizedBox(height: 12),
+          const Text('Order placed successfully.',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+          if (order.orderNumber case final number?) ...[
+            const SizedBox(height: 6),
+            Text('Order $number',
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontWeight: FontWeight.w700)),
+          ],
+          const SizedBox(height: 6),
+          Text(
+            '${formatInr(order.total)} for ${order.customerName}, $paidHow.',
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: AppColors.textMuted),
+          ),
+        ]),
+      ),
+    );
+  }
 }
 
 class _CheckoutFooter extends StatelessWidget {
