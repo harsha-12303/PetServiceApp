@@ -322,6 +322,53 @@ class DropdownOption {
   final String label;
 }
 
+/// Turns a blueprint dropdown row into an option.
+///
+/// Backends can explicitly set [dropdownCode] and [dropdownValue].  When
+/// those mappings are omitted, static dropdowns commonly use the form field
+/// itself for the code and append `Name` for the label, for example:
+/// `rejectionReason` / `rejectionReasonName`.  The conventional `code` /
+/// `name` and `value` / `label` shapes are supported as well.
+DropdownOption? dropdownOptionFromRow(
+  Map row, {
+  required String field,
+  String? dropdownCode,
+  String? dropdownValue,
+}) {
+  String? valueFor(Iterable<String?> keys) {
+    for (final key in keys) {
+      if (key == null || key.isEmpty) continue;
+      final value = _str(row[key]);
+      if (value != null) return value;
+    }
+    return null;
+  }
+
+  final codeKey = dropdownCode?.trim();
+  final value = valueFor([
+    codeKey,
+    field,
+    'code',
+    'value',
+    'id',
+    'key',
+  ]);
+  if (value == null) return null;
+
+  final labelKey = dropdownValue?.trim();
+  final label = valueFor([
+    labelKey,
+    if (codeKey != null && codeKey.isNotEmpty) '${codeKey}Name',
+    '${field}Name',
+    '${field}Label',
+    'name',
+    'label',
+    'displayName',
+    'title',
+  ]);
+  return DropdownOption(value, label ?? value);
+}
+
 class BlueprintField {
   BlueprintField({
     required this.field,
@@ -406,11 +453,12 @@ class BlueprintField {
   bool get hasFiles => isFile || childFields.any((c) => c.hasFiles);
 
   /// Maps a dropdown row to an option; null when its code is missing.
-  DropdownOption? optionFrom(Map row) {
-    final value = _str(row[dropdownCode ?? 'code']);
-    if (value == null) return null;
-    return DropdownOption(value, _str(row[dropdownValue ?? 'name']) ?? value);
-  }
+  DropdownOption? optionFrom(Map row) => dropdownOptionFromRow(
+        row,
+        field: field,
+        dropdownCode: dropdownCode,
+        dropdownValue: dropdownValue,
+      );
 }
 
 // ---------------------------------------------------------------- search / form

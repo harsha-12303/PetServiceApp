@@ -136,6 +136,20 @@ void main() {
       expect(f.optionFrom({'productTypeName': 'x'}), isNull);
     });
 
+    test('static dropdown convention uses fieldName as the label', () {
+      final f = BlueprintField.fromJson({
+        'field': 'rejectionReason',
+        'fieldType': 'dropDown',
+      });
+
+      final option = f.optionFrom({
+        'rejectionReason': 'DAMAGED',
+        'rejectionReasonName': 'Damaged',
+      });
+      expect(option?.value, 'DAMAGED');
+      expect(option?.label, 'Damaged');
+    });
+
     test('search fields split into quick and more filters', () {
       final s = SearchBlueprint.fromJson({
         'searchForm': [

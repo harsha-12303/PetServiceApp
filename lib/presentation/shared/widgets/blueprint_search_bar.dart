@@ -273,6 +273,13 @@ class _BlueprintSearchBarState extends State<BlueprintSearchBar> {
                       f.isPlainText &&
                       f.field == nameField.field))
               .toList();
+          // Table pages focus the primary record search from the app-bar
+          // search button. It still belongs alongside the blueprint's other
+          // inline searches, rather than consuming a row by itself.
+          final recordControls = [
+            if (recordField != null) recordField,
+            ...quick,
+          ];
           final hasBox = fields.any((f) => _isBoxField(f, fields));
           if (!_isRecordSearch && quick.isEmpty && !hasBox) {
             return const SizedBox.shrink();
@@ -311,8 +318,8 @@ class _BlueprintSearchBarState extends State<BlueprintSearchBar> {
                                   ),
                                   onChanged: widget.onLocalTyping,
                                 )
-                              : _control(fields, recordField,
-                                  focusNode: widget.recordSearchFocus)
+                              : _quickControls(fields, recordControls,
+                                  recordField: recordField)
                           : quick.isEmpty
                               ? Align(
                                   alignment: AlignmentDirectional.centerStart,
@@ -337,7 +344,9 @@ class _BlueprintSearchBarState extends State<BlueprintSearchBar> {
                     ],
                   ],
                 ),
-                if (_isRecordSearch && quick.isNotEmpty) ...[
+                if (_isRecordSearch &&
+                    recordField == null &&
+                    quick.isNotEmpty) ...[
                   const SizedBox(height: 12),
                   _quickControls(fields, quick),
                 ],
@@ -402,17 +411,34 @@ class _BlueprintSearchBarState extends State<BlueprintSearchBar> {
       (field.kind == SearchFieldKind.date ? searchDateLabel(value) : value);
 
   Widget _quickControls(
-      List<SearchFilterField> fields, List<SearchFilterField> quick) {
+    List<SearchFilterField> fields,
+    List<SearchFilterField> quick, {
+    SearchFilterField? recordField,
+  }) {
     final ordered = [
-      // Dropdowns first (side by side on phones), then the search box.
-      ...quick.where((f) => !f.isText),
-      ...quick.where((f) => f.isText),
+      // Keep the primary record search first. The remaining controls put
+      // dropdowns first (side by side on phones), then text searches.
+      if (recordField != null) recordField,
+      ...quick.where((f) => f != recordField && !f.isText),
+      ...quick.where((f) => f != recordField && f.isText),
     ];
     return LayoutBuilder(builder: (context, constraints) {
       const spacing = 12.0;
       final width = constraints.maxWidth;
-      final wide = width >= 680;
-      final columns = ordered.length.clamp(1, width >= 1000 ? 4 : 3);
+      // Search blueprints often put two secondary text searches (such as a
+      // code and a name) next to the universal search. Keep those controls
+      // in two columns on tablets and wider screens, not one per row.
+      final columns = width >= 420
+          ? ordered.length.clamp(
+              1,
+              width >= 1000
+                  ? 4
+                  : width >= 680
+                      ? 3
+                      : 2)
+          : ordered.any((field) => !field.isText) && width >= 300
+              ? 2
+              : 1;
       return Wrap(
         spacing: spacing,
         runSpacing: spacing,
@@ -420,16 +446,16 @@ class _BlueprintSearchBarState extends State<BlueprintSearchBar> {
           for (final field in ordered)
             SizedBox(
               key: ValueKey(field.field),
-              width: wide
+              width: columns > 1
                   ? (width - (columns - 1) * spacing) / columns
-                  : !field.isText && width >= 300
-                      ? (width - spacing) / 2
-                      : width,
+                  : width,
               child: _control(fields, field,
                   autofocus: widget.autofocus &&
                       field ==
                           ordered.firstWhere((f) => f.isText,
-                              orElse: () => field)),
+                              orElse: () => field),
+                  focusNode:
+                      field == recordField ? widget.recordSearchFocus : null),
             ),
         ],
       );

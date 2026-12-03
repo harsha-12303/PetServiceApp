@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart';
 
+import '../../api/blueprint/blueprint_models.dart';
 import '../../core/errors/app_exception.dart';
 import '../../core/network/api_config.dart';
 import '../../domain/entities/models.dart';
@@ -430,6 +431,7 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
         .toList(growable: false);
     final criteria = _link(entry['visibilityCriteria']);
     final isConditional = dependencies.isNotEmpty || criteria != null;
+    final hasStaticOptions = entry['staticDropDownValues'] is List;
     Future<Map<String, String>> readOptions(Map<String, String> values) async {
       var endpoint = optionApi;
       if (endpoint != null) {
@@ -446,15 +448,23 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
       if (optionApi != null && rawOptions == null) {
         throw const AppException('The server returned invalid filter options.');
       }
-      final codeKey = entry['dropdownCode'] ?? field;
-      final labelKey = entry['dropdownValue'] ?? codeKey;
       final options = <String, String>{};
       if (rawOptions is List) {
         for (final option in rawOptions) {
-          final code = option is Map ? option[codeKey] : option;
-          if (code == null || code.toString().isEmpty) continue;
-          final label = option is Map ? option[labelKey] ?? code : code;
-          options[code.toString()] = label.toString();
+          if (option is Map) {
+            final resolved = dropdownOptionFromRow(
+              option,
+              field: field,
+              dropdownCode: _link(entry['dropdownCode']),
+              dropdownValue: _link(entry['dropdownValue']),
+            );
+            if (resolved != null) {
+              options[resolved.value] = resolved.label;
+            }
+          } else if (option != null && option.toString().trim().isNotEmpty) {
+            final value = option.toString();
+            options[value] = value;
+          }
         }
       }
       return options;
@@ -471,10 +481,14 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
                   if (_link(choice['radioValue']) case final value?)
                     value: choice['displayName']?.toString() ?? value,
             }
-          : isDropdown && !isConditional
+          // Static choices do not need to be reloaded when another field
+          // changes. Keeping them as `options` also lets repeatable-group
+          // children render them as dropdowns.
+          : isDropdown && (hasStaticOptions || !isConditional)
               ? await readOptions(const {})
               : null,
-      loadOptions: isDropdown && isConditional ? readOptions : null,
+      loadOptions:
+          isDropdown && isConditional && !hasStaticOptions ? readOptions : null,
       dependencies: dependencies,
       visibilityCriteria: criteria,
       // Only `quickSearchFilter: true` is inline; everything else (including

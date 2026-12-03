@@ -234,6 +234,41 @@ class _ModuleRecordGroupState extends State<ModuleRecordGroup> {
     }
     final isPrice = _isPrice(field);
     final isInteger = field.allowedValues == 'onlyDigital';
+    final options = field.input.options;
+    if (options != null) {
+      final current = _text(row, name);
+      return DropdownButtonFormField<String>(
+        isExpanded: true,
+        initialValue: options.containsKey(current) ? current : '',
+        decoration: InputDecoration(
+          labelText:
+              field.isRequired ? '${field.input.label} *' : field.input.label,
+          hintText: field.input.placeholder,
+          helperText: field.helperText,
+          helperMaxLines: 3,
+        ),
+        items: [
+          const DropdownMenuItem(value: '', child: Text('Select')),
+          for (final option in options.entries)
+            DropdownMenuItem(value: option.key, child: Text(option.value)),
+        ],
+        onChanged: !widget.enabled
+            ? null
+            : (value) => setState(() {
+                  if (value == null || value.isEmpty) {
+                    row.remove(name);
+                  } else {
+                    row[name] = value;
+                  }
+                }),
+        validator: (value) {
+          final text = value?.trim() ?? '';
+          return text.isEmpty && field.isRequired
+              ? 'Select ${field.input.label}'
+              : null;
+        },
+      );
+    }
     return TextFormField(
       initialValue: _text(row, name),
       enabled: widget.enabled,

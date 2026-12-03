@@ -23,6 +23,8 @@ import 'package:petcare_services/domain/usecases/get_cart_items_use_case.dart';
 import 'package:petcare_services/domain/usecases/get_products_use_case.dart';
 import 'package:petcare_services/presentation/app.dart';
 import 'package:petcare_services/presentation/home/views/admin_module_screen.dart';
+import 'package:petcare_services/presentation/home/views/module_record_group.dart';
+import 'package:petcare_services/presentation/shared/widgets/blueprint_search_bar.dart';
 import 'package:petcare_services/presentation/shared/widgets/blueprint_product_card.dart';
 import 'package:petcare_services/presentation/shared/widgets/product_card.dart';
 import 'package:petcare_services/presentation/orders/viewmodels/cart_view_model.dart';
@@ -32,6 +34,77 @@ import 'package:petcare_services/presentation/orders/views/create_order_screen.d
 import 'package:petcare_services/presentation/orders/views/checkout_screen.dart';
 
 void main() {
+  testWidgets('secondary text searches use side-by-side columns',
+      (tester) async {
+    addTearDown(tester.view.reset);
+    final recordSearchFocus = FocusNode();
+    addTearDown(recordSearchFocus.dispose);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(600, 800);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: BlueprintSearchBar(
+          load: () async => const [
+            SearchFilterField(
+                field: 'productName', label: 'Search by product name'),
+            SearchFilterField(field: 'upc', label: 'Search by UPC code'),
+          ],
+          values: const {},
+          onChanged: (_) {},
+          recordSearchFocus: recordSearchFocus,
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    final name = tester.getSize(find.byKey(const ValueKey('productName')));
+    final upc = tester.getSize(find.byKey(const ValueKey('upc')));
+    expect(name.width, closeTo(upc.width, 0.1));
+    expect(name.width, lessThan(300));
+  });
+
+  testWidgets('repeatable groups render configured dropdown choices',
+      (tester) async {
+    final formKey = GlobalKey<FormState>();
+    List<Map<String, Object?>>? saved;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: Form(
+          key: formKey,
+          child: ModuleRecordGroup(
+            enabled: true,
+            onSaved: (rows) => saved = rows,
+            group: ModuleFormGroup(
+              input: const SearchFilterField(
+                  field: 'items', label: 'Rejected items'),
+              addLabel: 'Add item',
+              initialRows: <Map<String, Object?>>[{}],
+              fields: const [
+                ModuleFormField(
+                  isRequired: true,
+                  input: SearchFilterField(
+                    field: 'rejectionReason',
+                    label: 'Rejection Reason',
+                    options: {'DAMAGED': 'Damaged'},
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ));
+
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Damaged').last);
+    await tester.pumpAndSettle();
+    formKey.currentState!.save();
+    expect(saved, [
+      {'rejectionReason': 'DAMAGED'}
+    ]);
+  });
+
   testWidgets('Table blueprints use responsive cards and page loaded records',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(380, 820));
