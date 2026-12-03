@@ -1,5 +1,100 @@
-/// Page size used everywhere. Pages start at 0.
+import 'dart:convert';
+
+/// Batch size for the typed record API. Pages start at 0.
 const pageSize = 24;
+
+/// Recognizes the list envelopes used by blueprint and catalogue endpoints.
+List<dynamic>? findRecordList(Object? payload) {
+  if (payload is List) return payload;
+  if (payload is! Map) return null;
+  for (final key in const [
+    'records',
+    'content',
+    'items',
+    'rows',
+    'results',
+    'data'
+  ]) {
+    final rows = findRecordList(payload[key]);
+    if (rows != null) return rows;
+  }
+  return null;
+}
+
+typedef RecordBatch = ({Object? body, Map<String, String> headers});
+
+/// Reads a complete list for a scrolling screen. Follow-up requests keep
+/// the endpoint's original filters and size, with only the page incremented.
+Future<List<dynamic>?> collectRecords(
+  Uri endpoint,
+  Future<RecordBatch> Function(Uri) fetch,
+) async {
+  final rows = <dynamic>[];
+  final seenBatches = <String>{};
+  final query = endpoint.queryParametersAll;
+  final firstPage = _positiveInt(endpoint.queryParameters['page']) ?? 0;
+  final requestedSize = _positiveInt(endpoint.queryParameters['size']);
+  int? total;
+  int? totalPages;
+  int? initialOffset;
+  var page = firstPage;
+  var uri = endpoint;
+  while (true) {
+    final batch = await fetch(uri);
+    final list = findRecordList(batch.body);
+    if (list == null) return null;
+    if (list.isEmpty) return rows;
+
+    // Some endpoints accept a page parameter but always serve the same list.
+    if (!seenBatches.add(jsonEncode(list))) return rows;
+    rows.addAll(list);
+
+    final metadata = _recordPageMetadata(batch.body);
+    final totalHeader = batch.headers.entries
+        .where((header) => header.key.toLowerCase() == 'x-total-count')
+        .firstOrNull;
+    total = _positiveInt(totalHeader?.value) ??
+        _positiveInt(metadata['totalElements'] ??
+            metadata['totalRecords'] ??
+            metadata['totalCount'] ??
+            metadata['total']) ??
+        total;
+    totalPages = _positiveInt(metadata['totalPages']) ?? totalPages;
+    final reportedSize = _positiveInt(metadata['pageSize'] ?? metadata['size']);
+    initialOffset ??=
+        firstPage * (reportedSize ?? requestedSize ?? list.length);
+    final hasNext = metadata['hasNext'];
+    final isLast = metadata['last'];
+    final more = switch ((hasNext, isLast, totalPages, total)) {
+      (final bool next, _, _, _) => next,
+      (_, final bool last, _, _) => !last,
+      (_, _, final int pages, _) => page + 1 < pages,
+      (_, _, _, final int count) => initialOffset + rows.length < count,
+      _ => requestedSize != null &&
+          requestedSize > 0 &&
+          list.length == requestedSize,
+    };
+    if (!more) return rows;
+    page++;
+    uri = endpoint.replace(queryParameters: {...query, 'page': '$page'});
+  }
+}
+
+int? _positiveInt(Object? value) {
+  final parsed = int.tryParse('$value');
+  return parsed != null && parsed >= 0 ? parsed : null;
+}
+
+Map _recordPageMetadata(Object? body) {
+  if (body is! Map) return const {};
+  return {
+    if (body['data'] is Map) ...(body['data'] as Map),
+    if (body['meta'] is Map) ...(body['meta'] as Map),
+    if (body['pagination'] is Map) ...(body['pagination'] as Map),
+    if (body['page'] is Map) ...(body['page'] as Map),
+    ...body,
+  };
+}
 
 /// A list response is a bare array or `{ "records": [...] }`; anything else
 /// is an empty list.

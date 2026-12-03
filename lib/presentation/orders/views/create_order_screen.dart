@@ -25,6 +25,7 @@ class CreateOrderScreen extends StatefulWidget {
       required this.cartQuantityStore,
       this.cartViewModel,
       this.loadSearchFilters,
+      this.drawer,
       this.openInSearchMode = false});
   final String bearerToken;
   final CatalogRepository catalogRepository;
@@ -32,6 +33,7 @@ class CreateOrderScreen extends StatefulWidget {
   final CartViewModel? cartViewModel;
   final Future<List<SearchFilterField>?> Function()? loadSearchFilters;
   final bool openInSearchMode;
+  final Widget? drawer;
   @override
   State<CreateOrderScreen> createState() => _CreateOrderScreenState();
 }
@@ -115,7 +117,17 @@ class _CreateOrderScreenState extends State<CreateOrderScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
+        drawer: widget.drawer,
         appBar: AppBar(
+          leading: widget.drawer == null
+              ? null
+              : Builder(
+                  builder: (context) => IconButton(
+                    tooltip: 'Open navigation menu',
+                    icon: const Icon(Icons.menu_rounded),
+                    onPressed: () => Scaffold.of(context).openDrawer(),
+                  ),
+                ),
           title: HeaderSearchTitle(
             title: Text(
                 widget.openInSearchMode ? 'Search products' : 'Create Order'),

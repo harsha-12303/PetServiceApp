@@ -425,6 +425,10 @@ class _BlueprintSearchBarState extends State<BlueprintSearchBar> {
     return LayoutBuilder(builder: (context, constraints) {
       const spacing = 12.0;
       final width = constraints.maxWidth;
+      // This width already excludes the Filters button. A typical phone
+      // therefore has less than 300 dp left for the inline controls.
+      final dropdowns = ordered.where((field) => !field.isText).length;
+      final pairDropdowns = width >= 200 && width < 420 && dropdowns >= 2;
       // Search blueprints often put two secondary text searches (such as a
       // code and a name) next to the universal search. Keep those controls
       // in two columns on tablets and wider screens, not one per row.
@@ -436,9 +440,10 @@ class _BlueprintSearchBarState extends State<BlueprintSearchBar> {
                   : width >= 680
                       ? 3
                       : 2)
-          : ordered.any((field) => !field.isText) && width >= 300
+          : pairDropdowns || (dropdowns > 0 && width >= 300)
               ? 2
               : 1;
+      final columnWidth = (width - (columns - 1) * spacing) / columns;
       return Wrap(
         spacing: spacing,
         runSpacing: spacing,
@@ -446,10 +451,9 @@ class _BlueprintSearchBarState extends State<BlueprintSearchBar> {
           for (final field in ordered)
             SizedBox(
               key: ValueKey(field.field),
-              width: columns > 1
-                  ? (width - (columns - 1) * spacing) / columns
-                  : width,
+              width: pairDropdowns && field.isText ? width : columnWidth,
               child: _control(fields, field,
+                  compactDropdown: columnWidth < 145,
                   autofocus: widget.autofocus &&
                       field ==
                           ordered.firstWhere((f) => f.isText,
@@ -463,7 +467,9 @@ class _BlueprintSearchBarState extends State<BlueprintSearchBar> {
   }
 
   Widget _control(List<SearchFilterField> fields, SearchFilterField field,
-      {bool autofocus = false, FocusNode? focusNode}) {
+      {bool autofocus = false,
+      FocusNode? focusNode,
+      bool compactDropdown = false}) {
     if (field.kind == SearchFieldKind.date && field.isText) {
       return SearchDateField(
         key: ValueKey('search-${field.field}'),
@@ -511,7 +517,7 @@ class _BlueprintSearchBarState extends State<BlueprintSearchBar> {
     }
     final decoration = searchFieldDecoration(
       label: field.label,
-      icon: Icons.filter_list_rounded,
+      icon: compactDropdown ? null : Icons.filter_list_rounded,
     );
     if (field.loadOptions != null) {
       return BlueprintDropdown(

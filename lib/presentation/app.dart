@@ -13,6 +13,7 @@ import '../domain/usecases/sign_in_use_case.dart';
 import 'auth/views/login_screen.dart';
 import 'auth/viewmodels/login_view_model.dart';
 import 'home/views/petwork_home_screen.dart';
+import 'home/dashboard/dashboard_screen.dart';
 
 class PetCareApp extends StatelessWidget {
   const PetCareApp({
@@ -50,6 +51,7 @@ class PetCareApp extends StatelessWidget {
     return MaterialApp(
       title: 'PetCareServices',
       debugShowCheckedModeBanner: false,
+      navigatorObservers: [dashboardRouteObserver],
       theme: AppTheme.light(textTheme),
       home: initialSession == null
           ? buildLoginScreen()

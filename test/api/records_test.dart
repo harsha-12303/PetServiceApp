@@ -1,5 +1,12 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:petcare_services/api/petwork_api.dart';
+import 'package:petcare_services/data/repositories/admin_module_repository_impl.dart';
+import 'package:petcare_services/domain/entities/models.dart';
+import 'package:petcare_services/domain/repositories/admin_module_repository.dart';
 
 void main() {
   group('extractRecords', () {
@@ -168,5 +175,60 @@ void main() {
       expect(parseByteSize('100'), 100);
       expect(parseByteSize('big'), isNull);
     });
+  });
+
+  test('walk-in bill details retain nested items and payments', () async {
+    final repository = AdminModuleRepositoryImpl(
+      (_) async => const [],
+      client: MockClient((request) async {
+        expect(request.url.path, '/orders/34');
+        return http.Response(
+          jsonEncode({
+            'id': 34,
+            'orderNo': 'POS-KPHB-STR01-000007',
+            'fulfilmentType': 'WALK_IN',
+            'grandTotal': 1.0,
+            'items': [
+              {
+                'upc': '2000000000245',
+                'variantName': 'Pedigree Adult Dog Food',
+                'quantity': 1,
+                'lineTotal': 1.0,
+              }
+            ],
+            'payments': [
+              {
+                'paymentMode': 'ONLINE',
+                'paymentMethod': 'UPI',
+                'status': 'SUCCESS',
+              }
+            ],
+          }),
+          200,
+        );
+      }),
+    );
+    const item = MenuItem(code: 'walkInOrders', name: 'Walk-in Orders');
+    const configuration = AdminModuleConfiguration(
+      item: item,
+      blueprint: {},
+      actions: [],
+    );
+
+    final details = await repository.loadRecordDetails(
+      'token',
+      configuration,
+      {'id': 34},
+      rowAction: const AdminRowAction({
+        'action': 'view',
+        'dataApi': '/orders/{recordId}',
+      }),
+    );
+
+    final order = details.records.single;
+    expect(order['orderNo'], 'POS-KPHB-STR01-000007');
+    expect((order['items'] as List).single['variantName'],
+        'Pedigree Adult Dog Food');
+    expect((order['payments'] as List).single['paymentMethod'], 'UPI');
   });
 }

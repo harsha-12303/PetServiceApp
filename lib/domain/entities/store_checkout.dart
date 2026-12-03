@@ -59,8 +59,7 @@ class StoreCheckoutResult {
 /// The server rejected an order lookup key (HTTP 400, 404, 405 or 422);
 /// the key will never work and should not be tried again.
 class OrderLookupRejected extends AppException {
-  const OrderLookupRejected(super.message, this.statusCode);
-  final int statusCode;
+  const OrderLookupRejected(super.message, int super.statusCode);
 }
 
 const _paidStatuses = {

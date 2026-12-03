@@ -1,0 +1,451 @@
+{
+  "dashboard": {
+    "code": "storeDashboard",
+    "title": "Store Dashboard",
+    "subTitle": "Today's billing, incoming stock and shelf levels at your store",
+    "audience": "STORE",
+    "schemaVersion": 1,
+    "refreshIntervalSeconds": 60,
+    "layout": {
+      "columns": 12,
+      "mobileColumns": 1
+    },
+    "notes": "Every list API here is limited to the signed-in user's location by the server, so no locationCode is sent; toLocation only picks transfers coming in to the store."
+  },
+  "variables": {
+    "session.locationCode": "The signed-in user's locationCode from their user record (usersLocationsCodes)",
+    "lowStockThreshold": 5
+  },
+  "dataSources": {
+    "ordersToday": {
+      "dataApi": "orders/api/orders/summary",
+      "toolTip": "Today's totals (IST) of every order at the store, computed on the server"
+    },
+    "billsToday": {
+      "dataApi": "orders/api/orders/summary?orderSource=POS",
+      "toolTip": "Same, walk-in (counter) bills only"
+    },
+    "salesMovementsToday": {
+      "dataApi": "inventory/api/movements/summary?movementType=SALE&top=5",
+      "toolTip": "Units sold at the counter today and the top 5 items"
+    }
+  },
+  "filters": [],
+  "sections": [
+    {
+      "sectionId": "salesToday",
+      "title": "Today's Billing",
+      "widgets": [
+        {
+          "widgetId": "todaySales",
+          "widgetType": "kpi",
+          "displayName": "Today's Sales",
+          "toolTip": "Total of paid bills and online orders placed today",
+          "iconName": "fa-indian-rupee-sign",
+          "colSpan": 3,
+          "mobileDisplay": true,
+          "dataSource": "ordersToday",
+          "valuePath": "salesTotal",
+          "format": "currency",
+          "currency": "INR",
+          "viewAll": {
+            "blueprintApi": "orders/api/blueprint/walkInOrdersDataTable"
+          }
+        },
+        {
+          "widgetId": "billsToday",
+          "widgetType": "kpi",
+          "displayName": "Bills Today",
+          "toolTip": "Walk-in bills paid at the counter today",
+          "iconName": "fa-receipt",
+          "colSpan": 3,
+          "mobileDisplay": true,
+          "dataSource": "billsToday",
+          "valuePath": "paidOrderCount",
+          "format": "number",
+          "viewAll": {
+            "blueprintApi": "orders/api/blueprint/walkInOrdersDataTable"
+          }
+        },
+        {
+          "widgetId": "avgBillValue",
+          "widgetType": "kpi",
+          "displayName": "Average Bill",
+          "toolTip": "Average value of today's paid walk-in bills",
+          "iconName": "fa-scale-balanced",
+          "colSpan": 3,
+          "mobileDisplay": false,
+          "dataSource": "billsToday",
+          "valuePath": "averageOrderValue",
+          "format": "currency",
+          "currency": "INR"
+        },
+        {
+          "widgetId": "awaitingUpi",
+          "widgetType": "kpi",
+          "displayName": "Awaiting UPI Payment",
+          "toolTip": "Bills with a UPI QR on screen, not yet paid",
+          "iconName": "fa-qrcode",
+          "colSpan": 3,
+          "mobileDisplay": true,
+          "dataApi": "orders/api/orders/walk-in?orderStatus=PENDING_PAYMENT&size=1",
+          "valueSource": "header",
+          "countHeader": "X-Total-Count",
+          "format": "number",
+          "alertWhen": {
+            "operator": ">",
+            "value": 0,
+            "tone": "warning"
+          },
+          "viewAll": {
+            "blueprintApi": "orders/api/blueprint/walkInOrdersDataTable"
+          }
+        }
+      ]
+    },
+    {
+      "sectionId": "stockAndOrders",
+      "title": "Stock & Orders",
+      "widgets": [
+        {
+          "widgetId": "onlineToPack",
+          "widgetType": "kpi",
+          "displayName": "Online Orders to Pack",
+          "toolTip": "Website / app orders for your store, confirmed but not yet packed",
+          "iconName": "fa-box-open",
+          "colSpan": 3,
+          "mobileDisplay": true,
+          "dataApi": "orders/api/orders/online?orderStatus=CONFIRMED&size=1",
+          "valueSource": "header",
+          "countHeader": "X-Total-Count",
+          "format": "number",
+          "alertWhen": {
+            "operator": ">",
+            "value": 0,
+            "tone": "info"
+          },
+          "viewAll": {
+            "blueprintApi": "orders/api/blueprint/onlineOrdersDataTable"
+          }
+        },
+        {
+          "widgetId": "incomingTransfers",
+          "widgetType": "kpi",
+          "displayName": "Stock to Receive",
+          "toolTip": "Transfers dispatched to your store, waiting to be received",
+          "iconName": "fa-truck",
+          "colSpan": 3,
+          "mobileDisplay": true,
+          "dataApi": "inventory/api/transfers?status=DISPATCHED&toLocation={session.locationCode}&size=1",
+          "valueSource": "header",
+          "countHeader": "X-Total-Count",
+          "format": "number",
+          "alertWhen": {
+            "operator": ">",
+            "value": 0,
+            "tone": "info"
+          },
+          "viewAll": {
+            "blueprintApi": "inventory/api/blueprint/strTransfersDataTable"
+          }
+        },
+        {
+          "widgetId": "lowStock",
+          "widgetType": "kpi",
+          "displayName": "Low Stock",
+          "toolTip": "Items with 1 to {lowStockThreshold} units left on the shelf",
+          "iconName": "fa-arrow-trend-down",
+          "colSpan": 3,
+          "mobileDisplay": true,
+          "dataApi": "inventory/api/stock?onHandFrom=1&onHandTo={lowStockThreshold}&size=1",
+          "valueSource": "header",
+          "countHeader": "X-Total-Count",
+          "format": "number",
+          "alertWhen": {
+            "operator": ">",
+            "value": 0,
+            "tone": "warning"
+          },
+          "viewAll": {
+            "blueprintApi": "inventory/api/blueprint/storeStockLevelDataTable"
+          }
+        },
+        {
+          "widgetId": "outOfStock",
+          "widgetType": "kpi",
+          "displayName": "Out of Stock",
+          "toolTip": "Items with nothing left",
+          "iconName": "fa-circle-exclamation",
+          "colSpan": 3,
+          "mobileDisplay": true,
+          "dataApi": "inventory/api/stock?onHand=0&size=1",
+          "valueSource": "header",
+          "countHeader": "X-Total-Count",
+          "format": "number",
+          "alertWhen": {
+            "operator": ">",
+            "value": 0,
+            "tone": "critical"
+          },
+          "viewAll": {
+            "blueprintApi": "inventory/api/blueprint/storeStockLevelDataTable"
+          }
+        }
+      ]
+    },
+    {
+      "sectionId": "charts",
+      "title": "Today in Detail",
+      "widgets": [
+        {
+          "widgetId": "salesByHour",
+          "widgetType": "chart",
+          "chartType": "bar",
+          "displayName": "Sales by Hour",
+          "toolTip": "Paid order totals per hour today",
+          "colSpan": 6,
+          "mobileDisplay": true,
+          "dataSource": "ordersToday",
+          "itemsPath": "trend",
+          "labelField": "bucketStart",
+          "labelFormat": "hour",
+          "valueField": "salesTotal",
+          "xAxisLabel": "Hour",
+          "yAxisLabel": "Sales (INR)",
+          "format": "currency",
+          "currency": "INR",
+          "emptyMessage": "No paid bills yet today"
+        },
+        {
+          "widgetId": "paymentMethodsToday",
+          "widgetType": "chart",
+          "chartType": "donut",
+          "displayName": "Payments by Method",
+          "toolTip": "Money received today: cash vs UPI",
+          "colSpan": 3,
+          "mobileDisplay": true,
+          "dataSource": "billsToday",
+          "itemsPath": "byPaymentMethod",
+          "labelField": "paymentMethod",
+          "labels": {
+            "CASH": "Cash",
+            "UPI": "UPI",
+            "CARD": "Card"
+          },
+          "valueField": "amount",
+          "format": "currency",
+          "currency": "INR",
+          "emptyMessage": "No payments yet today"
+        },
+        {
+          "widgetId": "topSellersToday",
+          "widgetType": "chart",
+          "chartType": "horizontalBar",
+          "displayName": "Top Sellers Today",
+          "toolTip": "Units sold at the counter today, top 5 items",
+          "colSpan": 3,
+          "mobileDisplay": false,
+          "dataSource": "salesMovementsToday",
+          "itemsPath": "topItems",
+          "labelField": "variantName",
+          "fallbackLabelField": "upc",
+          "valueField": "units",
+          "format": "number",
+          "emptyMessage": "Nothing sold yet today"
+        }
+      ]
+    },
+    {
+      "sectionId": "lists",
+      "title": "Work Queue",
+      "widgets": [
+        {
+          "widgetId": "recentBills",
+          "widgetType": "dataTable",
+          "displayName": "Latest Bills",
+          "colSpan": 6,
+          "mobileDisplay": true,
+          "dataApi": "orders/api/orders/walk-in?size=5",
+          "dataGrid": [
+            {
+              "field": "orderNo",
+              "displayName": "Bill No",
+              "mobileDisplay": true
+            },
+            {
+              "field": "customerName",
+              "displayName": "Customer",
+              "mobileDisplay": false
+            },
+            {
+              "field": "grandTotal",
+              "displayName": "Total",
+              "mobileDisplay": true,
+              "format": "currency"
+            },
+            {
+              "field": "paymentStatus",
+              "displayName": "Payment",
+              "mobileDisplay": true
+            },
+            {
+              "field": "placedAt",
+              "displayName": "Billed",
+              "mobileDisplay": false,
+              "format": "relativeTime"
+            }
+          ],
+          "rowLevelactions": [
+            {
+              "action": "view",
+              "displayName": "View Bill",
+              "iconToolTip": "fa-eye",
+              "dataApi": "orders/api/orders/{recordId}"
+            },
+            {
+              "action": "print",
+              "displayName": "Print Bill",
+              "iconToolTip": "fa-print",
+              "dataApi": "orders/api/orders/{recordId}/print"
+            }
+          ],
+          "mappings": {
+            "recordId": "orderNo"
+          },
+          "emptyMessage": "No bills yet",
+          "viewAll": {
+            "blueprintApi": "orders/api/blueprint/walkInOrdersDataTable"
+          }
+        },
+        {
+          "widgetId": "incomingTransferList",
+          "widgetType": "dataTable",
+          "displayName": "Stock to Receive",
+          "colSpan": 6,
+          "mobileDisplay": true,
+          "dataApi": "inventory/api/transfers?status=DISPATCHED&toLocation={session.locationCode}&size=5",
+          "dataGrid": [
+            {
+              "field": "transferNo",
+              "displayName": "Transfer No",
+              "mobileDisplay": true
+            },
+            {
+              "field": "fromLocation",
+              "displayName": "From",
+              "mobileDisplay": true
+            },
+            {
+              "field": "status",
+              "displayName": "Status",
+              "mobileDisplay": false
+            },
+            {
+              "field": "dispatchedAt",
+              "displayName": "Dispatched",
+              "mobileDisplay": false,
+              "format": "relativeTime"
+            }
+          ],
+          "rowLevelactions": [
+            {
+              "action": "edit",
+              "displayName": "Receive",
+              "iconToolTip": "fa-box-open",
+              "blueprintApi": "inventory/api/blueprint/transferReceiveForm",
+              "visibilityCriteria": " field.status == 'DISPATCHED' || field.status == 'PARTIALLY_RECEIVED'"
+            }
+          ],
+          "mappings": {
+            "recordId": "id"
+          },
+          "emptyMessage": "Nothing on the way",
+          "viewAll": {
+            "blueprintApi": "inventory/api/blueprint/strTransfersDataTable"
+          }
+        },
+        {
+          "widgetId": "lowStockItems",
+          "widgetType": "dataTable",
+          "displayName": "Running Low",
+          "colSpan": 12,
+          "mobileDisplay": true,
+          "dataApi": "inventory/api/stock?onHandTo={lowStockThreshold}&size=10",
+          "dataGrid": [
+            {
+              "field": "variantName",
+              "displayName": "Product / Size",
+              "mobileDisplay": true
+            },
+            {
+              "field": "upc",
+              "displayName": "UPC",
+              "mobileDisplay": false
+            },
+            {
+              "field": "onHand",
+              "displayName": "On Hand",
+              "mobileDisplay": true
+            },
+            {
+              "field": "reserved",
+              "displayName": "Reserved",
+              "mobileDisplay": false
+            },
+            {
+              "field": "available",
+              "displayName": "Available",
+              "mobileDisplay": true
+            }
+          ],
+          "rowLevelactions": [],
+          "mappings": {
+            "recordId": "id"
+          },
+          "emptyMessage": "Shelves are well stocked",
+          "viewAll": {
+            "blueprintApi": "inventory/api/blueprint/storeStockLevelDataTable"
+          }
+        }
+      ]
+    },
+    {
+      "sectionId": "quickActions",
+      "title": "Quick Actions",
+      "widgets": [
+        {
+          "widgetId": "storeActions",
+          "widgetType": "quickActions",
+          "colSpan": 12,
+          "mobileDisplay": true,
+          "actions": [
+            {
+              "action": "New Bill",
+              "displayName": "New Bill",
+              "iconName": "fa-cash-register",
+              "blueprintApi": "inventory/api/blueprint/strProductsDataTable"
+            },
+            {
+              "action": "Checkout Cart",
+              "displayName": "Checkout Cart",
+              "iconName": "fa-cart-shopping",
+              "blueprintApi": "inventory/api/blueprint/storeCartCreateForm"
+            },
+            {
+              "action": "Receive Stock",
+              "displayName": "Receive Stock",
+              "iconName": "fa-box-open",
+              "blueprintApi": "inventory/api/blueprint/strTransfersDataTable"
+            },
+            {
+              "action": "Stock Movements",
+              "displayName": "Stock Movements",
+              "iconName": "fa-right-left",
+              "blueprintApi": "inventory/api/blueprint/storeMovementsDataTable"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

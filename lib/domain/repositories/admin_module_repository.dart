@@ -3,6 +3,11 @@ import 'dart:typed_data';
 import '../entities/models.dart';
 
 abstract class AdminModuleRepository {
+  Future<List<MenuItem>> loadMenu(String bearerToken);
+  Future<AdminApiResponse> getWithHeaders(String bearerToken, String path);
+  Future<SearchFilterField> loadDashboardFilter(String bearerToken, Map entry,
+      {void Function()? onUnauthorized});
+
   /// Pass the [configuration] from an earlier load of the same open page to
   /// skip re-downloading its table blueprint (e.g. while searching).
   Future<AdminModuleData> load(
@@ -32,6 +37,8 @@ abstract class AdminModuleRepository {
     AdminModuleConfiguration configuration, {
     Map<String, dynamic>? record,
     AdminRowAction? rowAction,
+    bool preferConfiguredSubmit = false,
+    String? dashboardRecordId,
   });
 
   Future<void> createRecord(
@@ -60,6 +67,38 @@ abstract class AdminModuleRepository {
     Map<String, dynamic> record,
     AdminRowAction action,
   );
+}
+
+class AdminApiResponse {
+  const AdminApiResponse(this.body, this.headers);
+
+  final Object? body;
+  final Map<String, String> headers;
+}
+
+/// Receipt preview reads the order JSON. Some menus only expose a Print action
+/// with a final /print segment on the order's URL.
+String? billDetailsPath(String? viewPath, String? printPath) {
+  if (viewPath != null && viewPath.isNotEmpty) return viewPath;
+  if (printPath == null) return null;
+  final suffix = RegExp(r'/print/?(?=\?|$)', caseSensitive: false);
+  return suffix.hasMatch(printPath) ? printPath.replaceFirst(suffix, '') : null;
+}
+
+/// Blueprint documents can have static paths. Record URLs require the id,
+/// supplied as a placeholder or as the final path segment.
+String dashboardRecordPath(String path, String id, {bool appendId = true}) {
+  final encoded = Uri.encodeComponent(id);
+  var found = false;
+  final filled = path.replaceAllMapped(RegExp(r'\{([\w.]+)\}'), (match) {
+    if (match[1] == 'version') return match[0]!;
+    found = true;
+    return encoded;
+  });
+  if (found || !appendId) return filled;
+  final query = filled.indexOf('?');
+  final base = query < 0 ? filled : filled.substring(0, query);
+  return '${base.replaceFirst(RegExp(r'/+$'), '')}/$encoded${query < 0 ? '' : filled.substring(query)}';
 }
 
 class ModuleRecordForm {
@@ -158,6 +197,7 @@ class AdminRowAction {
   final Map<String, dynamic> definition;
   String get name => definition['action']!.toString().trim().toLowerCase();
   bool get isDelete => name == 'delete' || name == 'remove';
+  bool get isPrint => name.startsWith('print') || label.toLowerCase().startsWith('print ');
   bool get isEdit => name == 'edit' || name == 'update';
   String? get blueprintApi => _entry('blueprintApi');
   String? get explicitMethod =>

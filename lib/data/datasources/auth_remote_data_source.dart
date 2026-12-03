@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import '../../api/api_exception.dart';
 import '../../core/errors/app_exception.dart';
 import '../../core/network/api_config.dart';
 
@@ -14,19 +15,33 @@ class AuthRemoteDataSource {
     final response = await _client
         .post(
           Uri.parse('${ApiConfig.baseUrl}/users/api/login'),
-          headers: const {'Content-Type': 'application/json'},
+          headers: const {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json'
+          },
           body: jsonEncode({'email': email, 'password': password}),
         )
-        .timeout(const Duration(seconds: 20));
-    return _readObject(response, 'Login');
+        .timeout(const Duration(seconds: 30));
+    return _readObject(response);
   }
 
   Future<List<dynamic>> getMenuLinks(String bearerToken) async {
     final response = await _client.get(
       Uri.parse('${ApiConfig.baseUrl}/users/api/menulinks'),
-      headers: {'Authorization': 'Bearer $bearerToken'},
-    ).timeout(const Duration(seconds: 20));
-    final payload = _readPayload(response, 'Menu links');
+      headers: {
+        'Authorization': 'Bearer $bearerToken',
+        'Accept': 'application/json'
+      },
+    ).timeout(const Duration(seconds: 30));
+    final payload = _readPayload(response);
+    if (payload is Map &&
+        (payload['records'] == null ||
+            payload['records'] is List &&
+                (payload['records'] as List).isEmpty) &&
+        payload['errorMessages'] is List &&
+        (payload['errorMessages'] as List).isNotEmpty) {
+      throw AppException(extractErrorMessage(payload, response.statusCode));
+    }
     if (payload is Map && payload['records'] is List) {
       return payload['records'] as List;
     }
@@ -36,27 +51,25 @@ class AuthRemoteDataSource {
     throw const AppException('The server returned invalid menu links.');
   }
 
-  Map<String, dynamic> _readObject(http.Response response, String action) {
-    final payload = _readPayload(response, action);
+  Map<String, dynamic> _readObject(http.Response response) {
+    final payload = _readPayload(response);
     if (payload is Map) return Map<String, dynamic>.from(payload);
     throw const AppException('The server returned an invalid response.');
   }
 
-  Object? _readPayload(http.Response response, String action) {
+  Object? _readPayload(http.Response response) {
     Object? payload;
     try {
-      payload = response.body.isEmpty ? null : jsonDecode(response.body);
+      payload = response.bodyBytes.isEmpty
+          ? null
+          : jsonDecode(utf8.decode(response.bodyBytes));
     } on FormatException {
       if (response.statusCode >= 200 && response.statusCode < 300) {
         throw const AppException('The server returned invalid JSON.');
       }
     }
     if (response.statusCode >= 200 && response.statusCode < 300) return payload;
-    if (payload is Map) {
-      final message =
-          payload['message'] ?? payload['detail'] ?? payload['error'];
-      if (message is String && message.isNotEmpty) throw AppException(message);
-    }
-    throw AppException('$action failed (HTTP ${response.statusCode}).');
+    throw AppException(
+        extractErrorMessage(payload, response.statusCode), response.statusCode);
   }
 }

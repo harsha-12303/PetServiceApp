@@ -21,6 +21,7 @@ import '../../shared/widgets/product_card.dart';
 import '../../shared/widgets/product_cart_action.dart';
 import 'module_record_screen.dart';
 import 'record_views.dart';
+import 'walk_in_bill_screen.dart';
 
 class AdminModuleScreen extends StatefulWidget {
   const AdminModuleScreen({
@@ -38,6 +39,7 @@ class AdminModuleScreen extends StatefulWidget {
     this.bearerToken,
     this.cartCatalogFor,
     this.cartQuantityStore,
+    this.drawer,
   });
 
   final MenuItem item;
@@ -77,6 +79,7 @@ class AdminModuleScreen extends StatefulWidget {
   final String? bearerToken;
   final CatalogRepository Function(AdminModuleConfiguration)? cartCatalogFor;
   final CartQuantityStore? cartQuantityStore;
+  final Widget? drawer;
 
   @override
   State<AdminModuleScreen> createState() => _AdminModuleScreenState();
@@ -328,8 +331,18 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
     );
     final body = RefreshIndicator(onRefresh: _refresh, child: records);
     return Scaffold(
+      drawer: widget.drawer,
       backgroundColor: _usesTableLayout ? AppColors.primarySoft : null,
       appBar: AppBar(
+        leading: widget.drawer == null
+            ? null
+            : Builder(
+                builder: (context) => IconButton(
+                  tooltip: 'Open navigation menu',
+                  icon: const Icon(Icons.menu_rounded),
+                  onPressed: () => Scaffold.of(context).openDrawer(),
+                ),
+              ),
         title: _canSearch && !_usesTableLayout
             ? HeaderSearchTitle(
                 title: Text(widget.item.name),
@@ -438,7 +451,7 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
             .where((action) =>
                 action.isEdit &&
                 action.blueprintApi != null &&
-                _canRunAction(action))
+                _canRunAction(action, item.record))
             .firstOrNull;
         return ProductCard(
           product: item.product,
@@ -571,7 +584,7 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
                 ? () => _openProductPage(item)
                 : config != null &&
                         open != null &&
-                        _canRunAction(open) &&
+                        _canRunAction(open, item.record) &&
                         !_runningAction
                     ? () => _runRowAction(config, item.record, open)
                     : null,
@@ -614,7 +627,7 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
             icon: Icon(action.isDelete
                 ? Icons.delete_outline_rounded
                 : Icons.edit_outlined),
-            onPressed: _runningAction || !_canRunAction(action)
+            onPressed: _runningAction || !_canRunAction(action, record)
                 ? null
                 : () => _runRowAction(config, record, action),
           )
@@ -627,7 +640,7 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
               textStyle:
                   const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
             ),
-            onPressed: _runningAction || !_canRunAction(action)
+            onPressed: _runningAction || !_canRunAction(action, record)
                 ? null
                 : () => _runRowAction(config, record, action),
             child: Text(action.label),
@@ -756,7 +769,7 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
                 style: TextButton.styleFrom(
                   textStyle: const TextStyle(fontWeight: FontWeight.w800),
                 ),
-                onPressed: _runningAction || !_canRunAction(action)
+                onPressed: _runningAction || !_canRunAction(action, record)
                     ? null
                     : () => _runRowAction(config, record, action),
                 child: Text(action.label),
@@ -783,7 +796,7 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
     return (item) {
       if (useProductPage && item.product.upc != null) {
         _openProductPage(item);
-      } else if (canOpen) {
+      } else if (action != null && _canRunAction(action, item.record)) {
         _runRowAction(config, item.record, action);
       }
     };
@@ -817,6 +830,7 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
             );
 
   IconData? _actionIcon(AdminRowAction action, {bool plain = false}) {
+    if (_isBillPrint(action)) return Icons.print_outlined;
     if (action.isDelete) return Icons.delete_outline_rounded;
     if (action.isView) return Icons.visibility_outlined;
     if (action.isEdit || action.blueprintApi != null) {
@@ -847,7 +861,7 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
           for (final action in actions)
             PopupMenuItem(
               value: action,
-              enabled: _canRunAction(action),
+              enabled: _canRunAction(action, record),
               child: Text(action.label),
             ),
         ],
@@ -859,7 +873,7 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
         mainAxisSize: MainAxisSize.min,
         children: actions.map((action) {
           final icon = _actionIcon(action, plain: plain);
-          final available = _canRunAction(action);
+          final available = _canRunAction(action, record);
           final tooltip =
               available ? action.label : '${action.label} unavailable';
           final onPressed = _runningAction || !available
@@ -910,7 +924,14 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
     );
   }
 
-  bool _canRunAction(AdminRowAction action) {
+  bool _canRunAction(AdminRowAction action, [Map<String, dynamic>? record]) {
+    if (_isBillPrint(action, record)) {
+      return widget.loadRecordDetails != null &&
+          _billViewAction(_configuration, action, record) != null;
+    }
+    if (record != null && !_allowsActionForStatus(record, action)) {
+      return false;
+    }
     if (!action.isDelete && action.blueprintApi != null) {
       return widget.loadRowForm != null &&
           (action.isView || widget.createRecord != null);
@@ -923,12 +944,59 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
         widget.runRowAction != null;
   }
 
+  /// Transfer status is returned by the API, so these choices are identical
+  /// for every account and device once the list refreshes after an action.
+  bool _allowsActionForStatus(
+      Map<String, dynamic> record, AdminRowAction action) {
+    // Viewing a record is read-only and remains available at every stage.
+    if (action.isView) return true;
+
+    final rawStatus = record['transferStatus'] ??
+        record['stockTransferStatus'] ??
+        record['status'];
+    final status = rawStatus
+        ?.toString()
+        .toUpperCase()
+        .replaceAll(RegExp(r'[^A-Z0-9]'), '');
+    if (status == null || status.isEmpty) return true;
+
+    final actionText = '${action.name}${action.label}'
+        .toUpperCase()
+        .replaceAll(RegExp(r'[^A-Z0-9]'), '');
+    final isDispatch = actionText.contains('DISPATCH');
+    final isReceive = actionText.contains('RECEIV');
+    final isCancel = actionText.contains('CANCEL');
+
+    return switch (status) {
+      'READYTODISPATCH' ||
+      'READYFORDISPATCH' ||
+      'PENDINGDISPATCH' =>
+        isDispatch || isCancel,
+      'DISPATCHED' => isReceive,
+      'RECEIVED' || 'COMPLETED' || 'CANCELLED' || 'CANCELED' => false,
+      _ => true,
+    };
+  }
+
   Future<void> _runRowAction(
     AdminModuleConfiguration config,
     Map<String, dynamic> record,
     AdminRowAction action,
   ) async {
-    if (_runningAction || !_canRunAction(action)) return;
+    if (_runningAction || !_canRunAction(action, record)) return;
+    if (_isBillPrint(action, record)) {
+      final view = _billViewAction(config, action, record);
+      if (view != null) {
+        await Navigator.of(context).push<void>(MaterialPageRoute(
+          builder: (_) => WalkInBillScreen(
+            title: 'Print Bill',
+            load: () => widget.loadRecordDetails!(config, record, view),
+            startPrinting: true,
+          ),
+        ));
+      }
+      return;
+    }
     final needsVariant = config.needsVariant(action) &&
         config.recordValue(record, 'upc') == null;
     final target = needsVariant ? await _chooseVariant(record) : record;
@@ -941,6 +1009,22 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
       return;
     }
     if (action.isView) {
+      final isBillAction = action.label
+              .toLowerCase()
+              .replaceAll(RegExp(r'[^a-z]'), '')
+              .contains('bill') &&
+          target['orderNo'] != null;
+      if (_isWalkInOrders ||
+          target['fulfilmentType']?.toString().toUpperCase() == 'WALK_IN' ||
+          isBillAction) {
+        await Navigator.of(context).push(MaterialPageRoute(
+          builder: (_) => WalkInBillScreen(
+            load: () => widget.loadRecordDetails!(config, target, action),
+            allowPrinting: true,
+          ),
+        ));
+        return;
+      }
       await Navigator.of(context).push(MaterialPageRoute(
         builder: (_) => AdminModuleScreen(
           item: MenuItem(code: widget.item.code, name: action.label),
@@ -950,6 +1034,48 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
       return;
     }
     await _confirmAction(config, target, action);
+  }
+
+  bool _isBillPrint(AdminRowAction action, [Map<String, dynamic>? row]) =>
+      action.isPrint &&
+      (_isWalkInOrders ||
+          row?['orderNo'] != null ||
+          RegExp(r'bill|receipt|invoice|order', caseSensitive: false)
+              .hasMatch('${action.name} ${action.label}'));
+
+  AdminRowAction? _billViewAction(
+    AdminModuleConfiguration? config,
+    AdminRowAction print,
+    Map<String, dynamic>? record,
+  ) {
+    if (config == null || record == null) return null;
+    final view = config.rowAction('view', includeHidden: true) ??
+        config.rowActions
+            .where((action) =>
+                action.isView && action.endpoint != null && !action.isPrint)
+            .firstOrNull
+            ?.definition;
+    final dataApi = view == null ? null : AdminRowAction(view).endpoint;
+    final path = billDetailsPath(dataApi, print.endpoint);
+    if (path == null) return null;
+    final mappings = (view ?? print.definition)['mappings'];
+    final hasIdPlaceholder = RegExp(r'\{(?!version\})[\w.]+\}').hasMatch(path);
+    var endpoint = hasIdPlaceholder
+        ? config.recordEndpoint(path, record, actionMappings: mappings)
+        : null;
+    if (endpoint == null) {
+      final field = (mappings is Map ? mappings['recordId'] : null) ??
+          (config.blueprint['mappings'] is Map
+              ? config.blueprint['mappings']['recordId']
+              : null);
+      final id = (field is String ? config.recordValue(record, field) : null) ??
+          record['id'] ??
+          record['orderId'] ??
+          record['orderNo'];
+      if (id == null || id.toString().trim().isEmpty) return null;
+      endpoint = dashboardRecordPath(path, id.toString());
+    }
+    return AdminRowAction({'action': 'view', 'dataApi': endpoint});
   }
 
   Future<Map<String, dynamic>?> _chooseVariant(

@@ -2,6 +2,64 @@ import 'package:flutter/material.dart';
 
 import '../../../domain/entities/models.dart';
 
+List<IconData> drawerMenuIcons(List<MenuItem> items) {
+  const matches = [
+    ('home|dashboard', Icons.dashboard),
+    ('stock|warehouse', Icons.warehouse),
+    ('transfer|shipment|dispatch', Icons.local_shipping),
+    ('catalog|product|inventory', Icons.category),
+    ('order|sale|receipt', Icons.receipt_long),
+    ('discount|offer|coupon|promo|deal', Icons.local_offer),
+    ('admin|setting|config|role|permission|cog', Icons.admin_panel_settings),
+    ('customer|user|member|staff', Icons.people),
+    ('report|analytic|insight|chart', Icons.bar_chart),
+    ('invoice|bill', Icons.description),
+    ('payment|finance|account', Icons.payments),
+    ('store|shop|outlet|branch', Icons.store),
+    ('pet|paw', Icons.pets),
+    ('vet|clinic|health', Icons.medical_services),
+    ('appointment|booking|schedule|calendar', Icons.event),
+    ('message|chat|support|ticket', Icons.chat),
+    ('media|banner|image|gallery', Icons.photo),
+  ];
+  const spares = [
+    Icons.explore,
+    Icons.extension,
+    Icons.bolt,
+    Icons.eco,
+    Icons.star,
+    Icons.flag,
+    Icons.folder,
+    Icons.label,
+    Icons.bookmark,
+    Icons.grid_view,
+    Icons.tag,
+    Icons.widgets,
+    Icons.place,
+    Icons.lightbulb,
+    Icons.apps,
+    Icons.business,
+  ];
+  final used = <IconData>{};
+  return [
+    for (final item in items)
+      (() {
+        final label = '${item.icon ?? ''} ${item.code} ${item.name}';
+        final match = matches
+            .where((entry) =>
+                RegExp(entry.$1, caseSensitive: false).hasMatch(label))
+            .firstOrNull;
+        final icon = [
+          if (match != null) match.$2,
+          ...spares,
+          ...matches.map((entry) => entry.$2),
+        ].where((icon) => !used.contains(icon)).firstOrNull;
+        if (icon != null) used.add(icon);
+        return icon ?? Icons.more_horiz;
+      })(),
+  ];
+}
+
 /// The icon for a menu link: the backend's icon when we recognise it, else
 /// one picked from the menu's code / name, else a generic one.
 IconData menuIconFor(MenuItem item, {bool isSubmenu = false}) {

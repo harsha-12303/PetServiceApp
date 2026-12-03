@@ -301,14 +301,15 @@ class BlueprintRecordCards extends StatefulWidget {
 }
 
 class _BlueprintRecordCardsState extends State<BlueprintRecordCards> {
-  static const _pageSize = 6;
   final _scrollController = ScrollController();
-  int _page = 0;
 
   @override
   void didUpdateWidget(BlueprintRecordCards oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.records, widget.records)) _goToPage(0);
+    if (!identical(oldWidget.records, widget.records) &&
+        _scrollController.hasClients) {
+      _scrollController.jumpTo(0);
+    }
   }
 
   @override
@@ -317,34 +318,25 @@ class _BlueprintRecordCardsState extends State<BlueprintRecordCards> {
     super.dispose();
   }
 
-  void _goToPage(int page) {
-    _page = page;
-    if (_scrollController.hasClients) _scrollController.jumpTo(0);
-  }
-
   @override
   Widget build(BuildContext context) => LayoutBuilder(
         builder: (context, constraints) {
           final columns = constraints.maxWidth >= 600 ? 2 : 1;
           final wide = columns == 2;
           final records = widget.records;
-          final pages = (records.length / _pageSize).ceil();
-          final start = wide ? _page * _pageSize : 0;
-          final end = wide
-              ? (start + _pageSize).clamp(start, records.length)
-              : records.length;
-          final pageList = ListView.builder(
+          return ListView.builder(
             controller: _scrollController,
             physics: const AlwaysScrollableScrollPhysics(),
             padding: EdgeInsets.fromLTRB(
               16,
               12,
               16,
-              widget.hasCreateButton && !wide ? 88 : 16,
+              (widget.hasCreateButton ? 88.0 : 16.0) +
+                  MediaQuery.paddingOf(context).bottom,
             ),
-            itemCount: ((end - start) / columns).ceil(),
+            itemCount: (records.length + columns - 1) ~/ columns,
             itemBuilder: (context, index) {
-              final first = start + index * columns;
+              final first = index * columns;
               Widget card(int position) {
                 final record = records[position];
                 return _BlueprintRecordCard(
@@ -369,7 +361,7 @@ class _BlueprintRecordCardsState extends State<BlueprintRecordCards> {
                           Expanded(child: card(first)),
                           const SizedBox(width: 12),
                           Expanded(
-                            child: first + 1 < end
+                            child: first + 1 < records.length
                                 ? card(first + 1)
                                 : const SizedBox.shrink(),
                           ),
@@ -378,61 +370,6 @@ class _BlueprintRecordCardsState extends State<BlueprintRecordCards> {
                     : card(first),
               );
             },
-          );
-          if (!wide) return pageList;
-          final pageStart = (_page - 1).clamp(0, (pages - 3).clamp(0, pages));
-          final pageEnd = (pageStart + 3).clamp(pageStart, pages);
-          return Column(
-            children: [
-              Expanded(child: pageList),
-              SafeArea(
-                top: false,
-                minimum: EdgeInsets.fromLTRB(
-                    16, 4, 16, widget.hasCreateButton ? 72 : 8),
-                child: SizedBox(
-                  width: double.infinity,
-                  child: Wrap(
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    alignment: WrapAlignment.spaceBetween,
-                    spacing: 12,
-                    runSpacing: 4,
-                    children: [
-                      Text(
-                          'Showing ${start + 1} – $end of ${records.length} records'),
-                      if (pages > 1)
-                        Wrap(
-                          spacing: 6,
-                          children: [
-                            OutlinedButton(
-                              onPressed: _page == 0
-                                  ? null
-                                  : () => setState(() => _goToPage(_page - 1)),
-                              child: const Text('Previous'),
-                            ),
-                            for (var page = pageStart; page < pageEnd; page++)
-                              _page == page
-                                  ? FilledButton(
-                                      onPressed: () {},
-                                      child: Text('${page + 1}'),
-                                    )
-                                  : OutlinedButton(
-                                      onPressed: () =>
-                                          setState(() => _goToPage(page)),
-                                      child: Text('${page + 1}'),
-                                    ),
-                            OutlinedButton(
-                              onPressed: _page + 1 >= pages
-                                  ? null
-                                  : () => setState(() => _goToPage(_page + 1)),
-                              child: const Text('Next'),
-                            ),
-                          ],
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
           );
         },
       );

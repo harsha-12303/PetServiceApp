@@ -4,7 +4,10 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart';
 
+import '../../api/api_exception.dart';
 import '../../api/blueprint/blueprint_models.dart';
+import '../../api/records/record_utils.dart'
+    show collectRecords, findRecordList;
 import '../../core/errors/app_exception.dart';
 import '../../core/network/api_config.dart';
 import '../../domain/entities/models.dart';
@@ -21,6 +24,29 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
 
   final Future<List<MenuItem>> Function(String bearerToken) _getMenuItems;
   final http.Client _client;
+
+  @override
+  Future<List<MenuItem>> loadMenu(String bearerToken) =>
+      _getMenuItems(bearerToken);
+
+  @override
+  Future<SearchFilterField> loadDashboardFilter(String bearerToken, Map entry,
+          {void Function()? onUnauthorized}) =>
+      _loadSearchField(bearerToken, entry, onUnauthorized: onUnauthorized);
+
+  @override
+  Future<AdminApiResponse> getWithHeaders(
+      String bearerToken, String path) async {
+    final uri = _backendUri(path);
+    if (uri == null) {
+      throw const AppException('The dashboard has an invalid data endpoint.');
+    }
+    final response = await _request(bearerToken, uri);
+    return AdminApiResponse(
+      _responseBody(response),
+      response.headers.map((key, value) => MapEntry(key.toLowerCase(), value)),
+    );
+  }
 
   /// Search URL read from a page's search blueprint, kept only while that
   /// page is open (cleared whenever its configuration is loaded afresh), so
@@ -110,7 +136,7 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
     item = config.item;
     final isProductManagement = item.isProductManagement;
     final blueprintRecords =
-        isProductManagement ? _records(config.blueprint) : null;
+        isProductManagement ? findRecordList(config.blueprint) : null;
     final useBlueprintRecords = filters.isEmpty && blueprintRecords != null;
     final rawRecords = useBlueprintRecords
         ? blueprintRecords
@@ -215,9 +241,12 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
     final hasCart = config.actions.any(mentionsCart) ||
         config.rowAction('addToCart', includeHidden: true) != null;
     final hasImage = columns.any((column) => column.isImage);
-    final hasPrice = columns.any((column) =>
-        const {'finalPrice', 'price', 'mrpPrice', 'sellingPrice'}
-            .contains(column.field));
+    final hasPrice = columns.any((column) => const {
+          'finalPrice',
+          'price',
+          'mrpPrice',
+          'sellingPrice'
+        }.contains(column.field));
     return hasCart || (hasImage && hasPrice);
   }
 
@@ -273,7 +302,7 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
     if (dataApi == null) {
       throw const AppException('This menu has no data endpoint configured.');
     }
-    return _records(await _get(bearerToken, dataApi, query: filters));
+    return _getRecordList(bearerToken, dataApi, query: filters);
   }
 
   String? _recordId(Map record) =>
@@ -417,8 +446,9 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
 
   Future<SearchFilterField> _loadSearchField(
     String bearerToken,
-    Map entry,
-  ) async {
+    Map entry, {
+    void Function()? onUnauthorized,
+  }) async {
     final field = entry['field'] as String;
     final fieldType = entry['fieldType']?.toString().toLowerCase() ?? '';
     final isDropdown = fieldType.endsWith('dropdown');
@@ -442,9 +472,15 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
           );
         }
       }
-      final rawOptions = optionApi == null
-          ? entry['staticDropDownValues']
-          : _records(await _get(bearerToken, endpoint!));
+      final Object? rawOptions;
+      try {
+        rawOptions = optionApi == null
+            ? entry['staticDropDownValues']
+            : await _getRecordList(bearerToken, endpoint!);
+      } on AppException catch (error) {
+        if (error.statusCode == 401) onUnauthorized?.call();
+        rethrow;
+      }
       if (optionApi != null && rawOptions == null) {
         throw const AppException('The server returned invalid filter options.');
       }
@@ -513,6 +549,8 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
     AdminModuleConfiguration configuration, {
     Map<String, dynamic>? record,
     AdminRowAction? rowAction,
+    bool preferConfiguredSubmit = false,
+    String? dashboardRecordId,
   }) async {
     final isEditing = record != null;
     final readOnly = rowAction?.isView == true;
@@ -573,11 +611,10 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
         blueprint['mappings'] ?? formConfig['mappings'] ?? action?['mappings'];
     String? recordDataPath;
     if (record != null && dataApi != null) {
-      recordDataPath = configuration.recordEndpoint(
-        dataApi,
-        record,
-        actionMappings: mappings,
-      );
+      recordDataPath = dashboardRecordId != null
+          ? dashboardRecordPath(dataApi, dashboardRecordId)
+          : configuration.recordEndpoint(dataApi, record,
+              actionMappings: mappings);
       if (recordDataPath == null) {
         throw const AppException('The selected record has no configured ID.');
       }
@@ -625,13 +662,15 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
     final updateApi = _link(blueprint['updateApi']) ??
         _link(formConfig['updateApi']) ??
         _link(action?['updateApi']);
-    final rowCreateApi = rowAction != null && !rowAction.isEdit
-        ? _link(blueprint['createApi']) ??
-            _link(formConfig['createApi']) ??
-            _link(action?['createApi'])
-        : null;
+    final rowCreateApi =
+        rowAction != null && (!rowAction.isEdit || preferConfiguredSubmit)
+            ? _link(blueprint['createApi']) ??
+                _link(formConfig['createApi']) ??
+                _link(action?['createApi'])
+            : null;
     final editAction = action != null && AdminRowAction(action).isEdit;
     final writeTemplate = updateApi ?? rowCreateApi;
+    final createsOnRow = rowCreateApi != null && updateApi == null;
     final String? saveApi;
     if (record == null) {
       saveApi = _link(blueprint['createApi']) ??
@@ -641,11 +680,14 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
           _link(configuration.item.createApi);
     } else if (readOnly) {
       saveApi = null;
-    } else if (editAction) {
+    } else if (editAction &&
+        (!preferConfiguredSubmit || writeTemplate == null)) {
       saveApi = recordDataPath;
     } else if (writeTemplate != null) {
-      saveApi = configuration.recordEndpoint(writeTemplate, record,
-          actionMappings: mappings);
+      saveApi = dashboardRecordId != null
+          ? dashboardRecordPath(writeTemplate, dashboardRecordId)
+          : configuration.recordEndpoint(writeTemplate, record,
+              actionMappings: mappings);
     } else {
       saveApi = hasWriteMethod ? recordDataPath : null;
     }
@@ -654,19 +696,22 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
       fields: inputs,
       groups: groups,
       // Product forms have image fields, so create AND edit go as multipart.
-      multipart: !readOnly && configuration.item.isProductManagement,
+      multipart: !readOnly &&
+          (configuration.item.isProductManagement ||
+              preferConfiguredSubmit &&
+                  groups.any((group) => group.fields
+                      .any((field) => field.fieldType == 'fileupload'))),
       showResetButton: blueprint['resetButton'] == true,
       readOnly: readOnly,
       // Updates are PATCH (the record URL rejects POST with 405).
       method: !isEditing
           ? 'POST'
-          : editAction
+          : editAction &&
+                  !(preferConfiguredSubmit && (hasWriteMethod || createsOnRow))
               ? 'PATCH'
               : hasWriteMethod
                   ? writeMethod!
-                  : (rowCreateApi != null && updateApi == null
-                      ? 'POST'
-                      : 'PUT'),
+                  : (createsOnRow ? 'POST' : 'PUT'),
       createApi: saveApi,
       resolveCreateApi: createTemplate != null
           ? (values) => configuration.recordEndpoint(
@@ -953,9 +998,32 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
           'The View endpoint or record identifier is missing.');
     }
     final payload = await _get(bearerToken, path, operation: 'load details');
-    final details =
-        payload is Map && payload['data'] is Map ? payload['data'] : payload;
-    final list = _records(payload);
+    // A detail record can itself contain `items` and `payments` arrays. Those
+    // are fields of the selected order, not a response collection. Only use
+    // explicit record-list envelopes here, otherwise a walk-in bill becomes
+    // its first line item and loses all of the order information.
+    List? detailList(Object? value) {
+      if (value is List) return value;
+      if (value is! Map) return null;
+      for (final key in const ['records', 'content', 'rows', 'results']) {
+        if (value[key] is List) return value[key] as List;
+      }
+      final data = value['data'];
+      if (data is List) return data;
+      if (data is Map) {
+        for (final key in const ['records', 'content', 'rows', 'results']) {
+          if (data[key] is List) return data[key] as List;
+        }
+      }
+      return null;
+    }
+
+    final list = detailList(payload);
+    final details = list == null && payload is Map
+        ? payload['data'] is Map
+            ? payload['data']
+            : payload
+        : null;
     if (list == null && details is! Map ||
         list != null && list.any((row) => row is! Map)) {
       throw const AppException('The server returned invalid record details.');
@@ -1006,7 +1074,7 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
         final message =
             payload['detail'] ?? payload['message'] ?? payload['error'];
         if (message is String && message.isNotEmpty) {
-          throw AppException(message);
+          throw AppException(message, response.statusCode);
         }
         if (message is List) {
           final messages = message.whereType<Map>().map((error) {
@@ -1018,13 +1086,16 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
                 : '';
             return field.isEmpty ? text : '$field: $text';
           }).whereType<String>();
-          if (messages.isNotEmpty) throw AppException(messages.join('\n'));
+          if (messages.isNotEmpty) {
+            throw AppException(messages.join('\n'), response.statusCode);
+          }
         }
       }
     } on FormatException {
       // Use the HTTP status when the server does not return an error object.
     }
-    throw AppException('Could not $operation (HTTP ${response.statusCode}).');
+    throw AppException('Could not $operation (HTTP ${response.statusCode}).',
+        response.statusCode);
   }
 
   Future<MenuItem> _resolveMenuItem(
@@ -1049,21 +1120,25 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
     return link.isEmpty || link == 'string' ? null : link;
   }
 
-  List? _records(Object? payload) {
-    if (payload is List) return payload;
-    if (payload is! Map) return null;
-    for (final key in const [
-      'records',
-      'content',
-      'items',
-      'rows',
-      'results',
-      'data'
-    ]) {
-      final records = _records(payload[key]);
-      if (records != null) return records;
+  Future<List<dynamic>?> _getRecordList(
+    String bearerToken,
+    String path, {
+    Map<String, String> query = const {},
+  }) {
+    final uri = _backendUri(path);
+    if (uri == null) {
+      throw const AppException('The menu has an invalid data endpoint.');
     }
-    return null;
+    final start = query.isEmpty
+        ? uri
+        : uri.replace(queryParameters: {...uri.queryParametersAll, ...query});
+    return collectRecords(start, (page) async {
+      final response = await _request(bearerToken, page);
+      return (
+        body: response.statusCode == 204 ? const [] : _responseBody(response),
+        headers: response.headers,
+      );
+    });
   }
 
   Uri? _backendUri(String path) {
@@ -1093,6 +1168,7 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
       (() async {
         final request = http.Request(method, uri)
           ..followRedirects = false
+          ..headers['Accept'] = 'application/json'
           ..headers['Authorization'] = 'Bearer $bearerToken';
         if (jsonBody != null) {
           request.headers['Content-Type'] = 'application/json';
@@ -1100,7 +1176,7 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
         }
         return http.Response.fromStream(await _client.send(request));
       })()
-          .timeout(const Duration(seconds: 20));
+          .timeout(const Duration(seconds: 30));
 
   Future<Object?> _get(
     String bearerToken,
@@ -1128,14 +1204,23 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
         operation: operation,
       );
     }
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw AppException('Could not $operation (HTTP ${response.statusCode}).');
-    }
+    return _responseBody(response);
+  }
+
+  Object? _responseBody(http.Response response) {
+    final status = response.statusCode;
+    final success = status >= 200 && status < 300;
+    Object? body;
     try {
-      return jsonDecode(response.body);
+      final raw = utf8.decode(response.bodyBytes);
+      if (raw.trim().isNotEmpty) body = jsonDecode(raw);
     } on FormatException {
-      throw const AppException('The server returned invalid menu data.');
+      if (success) {
+        throw const AppException('The server returned invalid JSON.');
+      }
     }
+    if (!success) throw AppException(extractErrorMessage(body, status), status);
+    return body;
   }
 }
 

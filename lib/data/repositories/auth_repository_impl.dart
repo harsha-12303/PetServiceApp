@@ -20,29 +20,43 @@ class AuthRepositoryImpl implements AuthRepository {
       throw const AppException(
           'The server returned incomplete authentication details.');
     }
+    List<MenuItem> menuItems = const [];
+    String? menuError;
+    try {
+      menuItems = await getMenuItems(bearerToken);
+    } on Exception catch (error) {
+      if (error is AppException && error.statusCode == 401) rethrow;
+      menuError =
+          error is AppException ? error.message : 'Could not load the menu.';
+    }
     return AppSession(
+      email: email,
+      menuError: menuError,
       tokens: AuthTokens(
         bearerToken: bearerToken,
         refreshToken: refreshToken,
         expiresIn: expiresIn.toString(),
       ),
-      menuItems: await getMenuItems(bearerToken),
+      menuItems: menuItems,
     );
   }
 
   Future<List<MenuItem>> getMenuItems(String bearerToken) async =>
       (await _remote.getMenuLinks(bearerToken))
           .whereType<Map>()
-          .map(_toMenuItem)
+          .map((row) => _toMenuItem(row).asDashboardLeaf())
           .toList(growable: false);
 
   MenuItem _toMenuItem(Map record, {bool isSubmenu = false}) {
-    final children = record['subMenuList'] is List
-        ? (record['subMenuList'] as List)
-            .whereType<Map>()
-            .map((child) => _toMenuItem(child, isSubmenu: true))
-            .toList(growable: false)
-        : const <MenuItem>[];
+    final rawChildren = record['subMenuList'];
+    final children =
+        rawChildren is List ? rawChildren.whereType<Map>().toList() : <Map>[];
+    int order(Map row) => int.tryParse('${row['order']}') ?? 0;
+    final sorted = children.indexed.toList()
+      ..sort((a, b) {
+        final byOrder = order(a.$2).compareTo(order(b.$2));
+        return byOrder == 0 ? a.$1.compareTo(b.$1) : byOrder;
+      });
     return MenuItem(
       code:
           record[isSubmenu ? 'subMenuCode' : 'mainMenuCode']?.toString() ?? '',
@@ -50,7 +64,10 @@ class AuthRepositoryImpl implements AuthRepository {
           'Menu',
       icon: (record['icon'] ?? record['iconName'] ?? record['menuIcon'])
           ?.toString(),
-      children: children,
+      children: [
+        for (final (_, child) in sorted) _toMenuItem(child, isSubmenu: true)
+      ],
+      path: record['url']?.toString(),
       dataTableBlueprintUrl:
           (record['dataTableBluePrintUrl'] ?? record['dataTableBlueprintUrl'])
               ?.toString(),

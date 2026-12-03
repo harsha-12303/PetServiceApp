@@ -1,0 +1,632 @@
+{
+  "dashboard": {
+    "code": "adminDashboard",
+    "title": "Admin Dashboard",
+    "subTitle": "Sales, stock and transfers across every warehouse and store",
+    "audience": "ADMIN",
+    "schemaVersion": 1,
+    "refreshIntervalSeconds": 120,
+    "layout": {
+      "columns": 12,
+      "mobileColumns": 1
+    }
+  },
+  "variables": {
+    "last7DaysStart": "00:00 six days before today in Asia/Kolkata (7 days including today) as ISO 8601 with offset, URL-encoded (e.g. 2026-11-26T00%3A00%3A00%2B05%3A30)",
+    "lowStockThreshold": 10
+  },
+  "dataSources": {
+    "ordersToday": {
+      "dataApi": "orders/api/orders/summary",
+      "applyFilters": [
+        "locationCode"
+      ],
+      "toolTip": "Today's order totals (IST), computed on the server over every order"
+    },
+    "ordersTodayAllLocations": {
+      "dataApi": "orders/api/orders/summary",
+      "toolTip": "Same, ignoring the location filter (for the per-location chart)"
+    },
+    "ordersLast7Days": {
+      "dataApi": "orders/api/orders/summary?placedFrom={last7DaysStart}&bucket=DAY",
+      "applyFilters": [
+        "locationCode"
+      ]
+    }
+  },
+  "filters": [
+    {
+      "field": "locationCode",
+      "displayName": "Location",
+      "fieldType": "dropDown",
+      "toolTip": "Show one warehouse or store; leave empty for all locations",
+      "placeholder": "All locations",
+      "api": "inventory/api/locations?status=OPEN&size=500",
+      "dropdownCode": "locationCode",
+      "dropdownValue": "locationName",
+      "rules": [
+        {
+          "mandatory": false,
+          "maxSize": "",
+          "minSize": "",
+          "allowValues": "",
+          "default": ""
+        }
+      ]
+    }
+  ],
+  "sections": [
+    {
+      "sectionId": "salesToday",
+      "title": "Sales Today",
+      "widgets": [
+        {
+          "widgetId": "todaySales",
+          "widgetType": "kpi",
+          "displayName": "Today's Sales",
+          "toolTip": "Total of paid orders placed today (walk-in and online)",
+          "iconName": "fa-indian-rupee-sign",
+          "colSpan": 3,
+          "mobileDisplay": true,
+          "dataSource": "ordersToday",
+          "valuePath": "salesTotal",
+          "format": "currency",
+          "currency": "INR",
+          "viewAll": {
+            "blueprintApi": "orders/api/blueprint/walkInOrdersDataTable"
+          }
+        },
+        {
+          "widgetId": "todayOrders",
+          "widgetType": "kpi",
+          "displayName": "Orders Today",
+          "toolTip": "Orders placed today, any status",
+          "iconName": "fa-receipt",
+          "colSpan": 3,
+          "mobileDisplay": true,
+          "dataSource": "ordersToday",
+          "valuePath": "orderCount",
+          "format": "number"
+        },
+        {
+          "widgetId": "pendingPayments",
+          "widgetType": "kpi",
+          "displayName": "Awaiting Payment",
+          "toolTip": "Bills waiting for a UPI QR payment",
+          "iconName": "fa-hourglass-half",
+          "colSpan": 3,
+          "mobileDisplay": true,
+          "dataApi": "orders/api/orders?orderStatus=PENDING_PAYMENT&size=1",
+          "applyFilters": [
+            "locationCode"
+          ],
+          "valueSource": "header",
+          "countHeader": "X-Total-Count",
+          "format": "number",
+          "alertWhen": {
+            "operator": ">",
+            "value": 0,
+            "tone": "warning"
+          }
+        },
+        {
+          "widgetId": "onlineToProcess",
+          "widgetType": "kpi",
+          "displayName": "Online Orders to Pack",
+          "toolTip": "Website / app orders confirmed but not yet packed",
+          "iconName": "fa-box-open",
+          "colSpan": 3,
+          "mobileDisplay": true,
+          "dataApi": "orders/api/orders/online?orderStatus=CONFIRMED&size=1",
+          "applyFilters": [
+            "locationCode"
+          ],
+          "valueSource": "header",
+          "countHeader": "X-Total-Count",
+          "format": "number",
+          "alertWhen": {
+            "operator": ">",
+            "value": 0,
+            "tone": "info"
+          },
+          "viewAll": {
+            "blueprintApi": "orders/api/blueprint/onlineOrdersDataTable"
+          }
+        }
+      ]
+    },
+    {
+      "sectionId": "inventoryHealth",
+      "title": "Inventory Health",
+      "widgets": [
+        {
+          "widgetId": "outOfStock",
+          "widgetType": "kpi",
+          "displayName": "Out of Stock",
+          "toolTip": "Variant / location rows with nothing on hand",
+          "iconName": "fa-circle-exclamation",
+          "colSpan": 3,
+          "mobileDisplay": true,
+          "dataApi": "inventory/api/stock?onHand=0&size=1",
+          "applyFilters": [
+            "locationCode"
+          ],
+          "valueSource": "header",
+          "countHeader": "X-Total-Count",
+          "format": "number",
+          "alertWhen": {
+            "operator": ">",
+            "value": 0,
+            "tone": "critical"
+          },
+          "viewAll": {
+            "blueprintApi": "inventory/api/blueprint/stockLevelDataTable"
+          }
+        },
+        {
+          "widgetId": "lowStock",
+          "widgetType": "kpi",
+          "displayName": "Low Stock",
+          "toolTip": "Rows with 1 to {lowStockThreshold} units on hand",
+          "iconName": "fa-arrow-trend-down",
+          "colSpan": 3,
+          "mobileDisplay": true,
+          "dataApi": "inventory/api/stock?onHandFrom=1&onHandTo={lowStockThreshold}&size=1",
+          "applyFilters": [
+            "locationCode"
+          ],
+          "valueSource": "header",
+          "countHeader": "X-Total-Count",
+          "format": "number",
+          "alertWhen": {
+            "operator": ">",
+            "value": 0,
+            "tone": "warning"
+          },
+          "viewAll": {
+            "blueprintApi": "inventory/api/blueprint/stockLevelDataTable"
+          }
+        },
+        {
+          "widgetId": "transfersInTransit",
+          "widgetType": "kpi",
+          "displayName": "Transfers in Transit",
+          "toolTip": "Dispatched transfers not yet received",
+          "iconName": "fa-truck",
+          "colSpan": 3,
+          "mobileDisplay": true,
+          "dataApi": "inventory/api/transfers?status=DISPATCHED&size=1",
+          "applyFilters": [
+            "locationCode"
+          ],
+          "valueSource": "header",
+          "countHeader": "X-Total-Count",
+          "format": "number",
+          "viewAll": {
+            "blueprintApi": "inventory/api/blueprint/transferDataTable"
+          }
+        },
+        {
+          "widgetId": "rejections7d",
+          "widgetType": "kpi",
+          "displayName": "Rejections (7 days)",
+          "toolTip": "Transfer lines rejected on receipt in the last 7 days",
+          "iconName": "fa-ban",
+          "colSpan": 3,
+          "mobileDisplay": true,
+          "dataApi": "inventory/api/transfer-receipts/rejections?receivedFrom={last7DaysStart}&size=1",
+          "applyFilters": [
+            "locationCode"
+          ],
+          "valueSource": "header",
+          "countHeader": "X-Total-Count",
+          "format": "number",
+          "alertWhen": {
+            "operator": ">",
+            "value": 0,
+            "tone": "warning"
+          },
+          "viewAll": {
+            "blueprintApi": "inventory/api/blueprint/rejectionsDataTable"
+          }
+        }
+      ]
+    },
+    {
+      "sectionId": "masterData",
+      "title": "Catalogue & Setup",
+      "widgets": [
+        {
+          "widgetId": "openLocations",
+          "widgetType": "kpi",
+          "displayName": "Open Locations",
+          "toolTip": "Warehouses and stores with status OPEN",
+          "iconName": "fa-store",
+          "colSpan": 4,
+          "mobileDisplay": false,
+          "dataApi": "inventory/api/locations?status=OPEN&size=1",
+          "valueSource": "header",
+          "countHeader": "X-Total-Count",
+          "format": "number",
+          "viewAll": {
+            "blueprintApi": "inventory/api/blueprint/locationDataTable"
+          }
+        },
+        {
+          "widgetId": "totalProducts",
+          "widgetType": "kpi",
+          "displayName": "Products",
+          "toolTip": "Products in the catalogue",
+          "iconName": "fa-paw",
+          "colSpan": 4,
+          "mobileDisplay": false,
+          "dataApi": "inventory/api/products?size=1",
+          "valueSource": "header",
+          "countHeader": "X-Total-Count",
+          "format": "number",
+          "viewAll": {
+            "blueprintApi": "inventory/api/blueprint/adminProductsDataTable"
+          }
+        },
+        {
+          "widgetId": "totalUsers",
+          "widgetType": "kpi",
+          "displayName": "Users",
+          "toolTip": "Staff accounts",
+          "iconName": "fa-users",
+          "colSpan": 4,
+          "mobileDisplay": false,
+          "dataApi": "users/api/users?size=1",
+          "valueSource": "header",
+          "countHeader": "X-Total-Count",
+          "format": "number",
+          "viewAll": {
+            "blueprintApi": "users/api/blueprint/usersDataTable"
+          }
+        }
+      ]
+    },
+    {
+      "sectionId": "charts",
+      "title": "Breakdown",
+      "widgets": [
+        {
+          "widgetId": "salesByLocationToday",
+          "widgetType": "chart",
+          "chartType": "bar",
+          "displayName": "Sales by Location (Today)",
+          "toolTip": "Paid order totals per location today",
+          "colSpan": 6,
+          "mobileDisplay": true,
+          "dataSource": "ordersTodayAllLocations",
+          "itemsPath": "byLocation",
+          "labelField": "label",
+          "fallbackLabelField": "key",
+          "valueField": "salesTotal",
+          "xAxisLabel": "Location",
+          "yAxisLabel": "Sales (INR)",
+          "format": "currency",
+          "currency": "INR",
+          "emptyMessage": "No paid orders yet today"
+        },
+        {
+          "widgetId": "ordersBySourceToday",
+          "widgetType": "chart",
+          "chartType": "donut",
+          "displayName": "Orders by Channel (Today)",
+          "toolTip": "Counter (POS) vs website vs app",
+          "colSpan": 3,
+          "mobileDisplay": true,
+          "dataSource": "ordersToday",
+          "itemsPath": "bySource",
+          "labelField": "key",
+          "labels": {
+            "POS": "Counter",
+            "WEBSITE": "Website",
+            "APP": "App"
+          },
+          "valueField": "orderCount",
+          "format": "number",
+          "emptyMessage": "No orders yet today"
+        },
+        {
+          "widgetId": "transferPipeline",
+          "widgetType": "chart",
+          "chartType": "donut",
+          "displayName": "Open Transfers",
+          "toolTip": "Transfers that are not yet fully received or cancelled",
+          "colSpan": 3,
+          "mobileDisplay": true,
+          "applyFilters": [
+            "locationCode"
+          ],
+          "series": [
+            {
+              "label": "Draft",
+              "dataApi": "inventory/api/transfers?status=DRAFT&size=1",
+              "valueSource": "header",
+              "countHeader": "X-Total-Count"
+            },
+            {
+              "label": "Dispatched",
+              "dataApi": "inventory/api/transfers?status=DISPATCHED&size=1",
+              "valueSource": "header",
+              "countHeader": "X-Total-Count"
+            },
+            {
+              "label": "Partially Received",
+              "dataApi": "inventory/api/transfers?status=PARTIALLY_RECEIVED&size=1",
+              "valueSource": "header",
+              "countHeader": "X-Total-Count"
+            }
+          ],
+          "format": "number",
+          "emptyMessage": "No open transfers"
+        },
+        {
+          "widgetId": "salesTrend7d",
+          "widgetType": "chart",
+          "chartType": "line",
+          "displayName": "Sales, Last 7 Days",
+          "toolTip": "Paid order totals per day",
+          "colSpan": 12,
+          "mobileDisplay": true,
+          "dataSource": "ordersLast7Days",
+          "itemsPath": "trend",
+          "labelField": "bucketStart",
+          "labelFormat": "dayMonth",
+          "valueField": "salesTotal",
+          "xAxisLabel": "Day",
+          "yAxisLabel": "Sales (INR)",
+          "format": "currency",
+          "currency": "INR",
+          "emptyMessage": "No sales in the last 7 days"
+        }
+      ]
+    },
+    {
+      "sectionId": "lists",
+      "title": "Needs Attention",
+      "widgets": [
+        {
+          "widgetId": "recentOrders",
+          "widgetType": "dataTable",
+          "displayName": "Latest Orders",
+          "colSpan": 6,
+          "mobileDisplay": true,
+          "dataApi": "orders/api/orders?size=5",
+          "applyFilters": [
+            "locationCode"
+          ],
+          "dataGrid": [
+            {
+              "field": "orderNo",
+              "displayName": "Order No",
+              "mobileDisplay": true
+            },
+            {
+              "field": "locationCode",
+              "displayName": "Location",
+              "mobileDisplay": false
+            },
+            {
+              "field": "customerName",
+              "displayName": "Customer",
+              "mobileDisplay": false
+            },
+            {
+              "field": "grandTotal",
+              "displayName": "Total",
+              "mobileDisplay": true,
+              "format": "currency"
+            },
+            {
+              "field": "orderStatus",
+              "displayName": "Status",
+              "mobileDisplay": true
+            },
+            {
+              "field": "placedAt",
+              "displayName": "Placed",
+              "mobileDisplay": false,
+              "format": "relativeTime"
+            }
+          ],
+          "rowLevelactions": [
+            {
+              "action": "view",
+              "displayName": "View Order",
+              "iconToolTip": "fa-eye",
+              "dataApi": "orders/api/orders/{recordId}"
+            }
+          ],
+          "mappings": {
+            "recordId": "orderNo"
+          },
+          "emptyMessage": "No orders yet",
+          "viewAll": {
+            "blueprintApi": "orders/api/blueprint/walkInOrdersDataTable"
+          }
+        },
+        {
+          "widgetId": "lowStockItems",
+          "widgetType": "dataTable",
+          "displayName": "Low Stock Items",
+          "colSpan": 6,
+          "mobileDisplay": true,
+          "dataApi": "inventory/api/stock?onHandTo={lowStockThreshold}&size=10",
+          "applyFilters": [
+            "locationCode"
+          ],
+          "dataGrid": [
+            {
+              "field": "variantName",
+              "displayName": "Product / Size",
+              "mobileDisplay": true
+            },
+            {
+              "field": "locationCode",
+              "displayName": "Location",
+              "mobileDisplay": true
+            },
+            {
+              "field": "onHand",
+              "displayName": "On Hand",
+              "mobileDisplay": true
+            },
+            {
+              "field": "reserved",
+              "displayName": "Reserved",
+              "mobileDisplay": false
+            },
+            {
+              "field": "available",
+              "displayName": "Available",
+              "mobileDisplay": false
+            }
+          ],
+          "rowLevelactions": [],
+          "mappings": {
+            "recordId": "id"
+          },
+          "emptyMessage": "Every item is above the low-stock level",
+          "viewAll": {
+            "blueprintApi": "inventory/api/blueprint/stockLevelDataTable"
+          }
+        },
+        {
+          "widgetId": "transfersInTransitList",
+          "widgetType": "dataTable",
+          "displayName": "Transfers in Transit",
+          "colSpan": 6,
+          "mobileDisplay": false,
+          "dataApi": "inventory/api/transfers?status=DISPATCHED&size=5",
+          "applyFilters": [
+            "locationCode"
+          ],
+          "dataGrid": [
+            {
+              "field": "transferNo",
+              "displayName": "Transfer No",
+              "mobileDisplay": true
+            },
+            {
+              "field": "fromLocation",
+              "displayName": "From",
+              "mobileDisplay": true
+            },
+            {
+              "field": "toLocation",
+              "displayName": "To",
+              "mobileDisplay": true
+            },
+            {
+              "field": "dispatchedAt",
+              "displayName": "Dispatched",
+              "mobileDisplay": false,
+              "format": "relativeTime"
+            }
+          ],
+          "rowLevelactions": [],
+          "mappings": {
+            "recordId": "id"
+          },
+          "emptyMessage": "Nothing in transit",
+          "viewAll": {
+            "blueprintApi": "inventory/api/blueprint/transferDataTable"
+          }
+        },
+        {
+          "widgetId": "recentRejections",
+          "widgetType": "dataTable",
+          "displayName": "Recent Rejections",
+          "colSpan": 6,
+          "mobileDisplay": false,
+          "dataApi": "inventory/api/transfer-receipts/rejections?size=5",
+          "applyFilters": [
+            "locationCode"
+          ],
+          "dataGrid": [
+            {
+              "field": "transferNo",
+              "displayName": "Transfer No",
+              "mobileDisplay": true
+            },
+            {
+              "field": "variantName",
+              "displayName": "Product / Size",
+              "mobileDisplay": true
+            },
+            {
+              "field": "toLocation",
+              "displayName": "Received At",
+              "mobileDisplay": false
+            },
+            {
+              "field": "qtyRejected",
+              "displayName": "Rejected",
+              "mobileDisplay": true
+            },
+            {
+              "field": "rejectionReason",
+              "displayName": "Reason",
+              "mobileDisplay": false
+            }
+          ],
+          "rowLevelactions": [],
+          "mappings": {
+            "recordId": "id"
+          },
+          "emptyMessage": "No rejections",
+          "viewAll": {
+            "blueprintApi": "inventory/api/blueprint/rejectionsDataTable"
+          }
+        }
+      ]
+    },
+    {
+      "sectionId": "quickActions",
+      "title": "Quick Actions",
+      "widgets": [
+        {
+          "widgetId": "adminActions",
+          "widgetType": "quickActions",
+          "colSpan": 12,
+          "mobileDisplay": true,
+          "actions": [
+            {
+              "action": "Add Product",
+              "displayName": "Add Product",
+              "iconName": "fa-add",
+              "blueprintApi": "inventory/api/blueprint/adminProductCreateForm"
+            },
+            {
+              "action": "Add Location",
+              "displayName": "Add Location",
+              "iconName": "fa-store",
+              "blueprintApi": "inventory/api/blueprint/locationsCreateForm"
+            },
+            {
+              "action": "Create Transfer",
+              "displayName": "Create Transfer",
+              "iconName": "fa-truck",
+              "blueprintApi": "inventory/api/blueprint/transferCreateForm"
+            },
+            {
+              "action": "Record Movement",
+              "displayName": "Record Movement",
+              "iconName": "fa-right-left",
+              "blueprintApi": "inventory/api/blueprint/movementsCreateForm"
+            },
+            {
+              "action": "Add User",
+              "displayName": "Add User",
+              "iconName": "fa-user-plus",
+              "blueprintApi": "users/api/blueprint/usersCreateForm"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -34,6 +34,63 @@ import 'package:petcare_services/presentation/orders/views/create_order_screen.d
 import 'package:petcare_services/presentation/orders/views/checkout_screen.dart';
 
 void main() {
+  testWidgets('phone quick dropdowns share a row beside Filters',
+      (tester) async {
+    addTearDown(tester.view.reset);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 800);
+    final header = HeaderSearchController();
+    addTearDown(header.dispose);
+    Map<String, String>? applied;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: BlueprintSearchBar(
+          load: () async => const [
+            SearchFilterField(field: 'q', label: 'Search products'),
+            SearchFilterField(
+                field: 'productType',
+                label: 'Product Type',
+                options: {'FOOD': 'Food'}),
+            SearchFilterField(
+                field: 'petType', label: 'Pet Type', options: {'DOG': 'Dog'}),
+            SearchFilterField(
+                field: 'upc', label: 'UPC', placeholder: 'Search by UPC'),
+            SearchFilterField(
+                field: 'brand', label: 'Brand', quickSearch: false),
+          ],
+          values: const {},
+          onChanged: (values) => applied = values,
+          headerSearch: header,
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final product = find.byKey(const ValueKey('productType'));
+    final pet = find.byKey(const ValueKey('petType'));
+    final upc = find.byKey(const ValueKey('upc'));
+
+    for (final width in [360.0, 320.0]) {
+      tester.view.physicalSize = Size(width, 800);
+      await tester.pumpAndSettle();
+      final left = tester.getRect(product);
+      final right = tester.getRect(pet);
+      final search = tester.getRect(upc);
+      expect(left.top, right.top);
+      expect(left.width, closeTo(right.width, .01));
+      expect(left.right, lessThan(right.left));
+      expect(search.top, greaterThan(right.bottom));
+      expect(search.right, closeTo(right.right, .01));
+      expect(find.byTooltip('Filters'), findsOneWidget);
+    }
+
+    await tester.tap(pet);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Dog').last);
+    await tester.pumpAndSettle();
+    expect(applied, {'petType': 'DOG'});
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('secondary text searches use side-by-side columns',
       (tester) async {
     addTearDown(tester.view.reset);
@@ -105,7 +162,8 @@ void main() {
     ]);
   });
 
-  testWidgets('Table blueprints use responsive cards and page loaded records',
+  testWidgets(
+      'Table blueprints use responsive cards and scroll through all records',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(380, 820));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -161,16 +219,18 @@ void main() {
     expect(find.widgetWithText(TextButton, 'Open receipt'), findsWidgets);
     expect(find.text('Next'), findsNothing);
 
-    await tester.binding.setSurfaceSize(const Size(1100, 820));
+    await tester.binding.setSurfaceSize(const Size(1100, 440));
     await tester.pumpAndSettle();
     expect(tester.getTopLeft(find.text('Receipt 1')).dy,
         tester.getTopLeft(find.text('Receipt 2')).dy);
     expect(find.text('AUD-1'), findsOneWidget);
-    expect(find.text('Showing 1 – 6 of 8 records'), findsOneWidget);
-    await tester.tap(find.text('Next'));
+    expect(find.text('Previous'), findsNothing);
+    expect(find.text('Next'), findsNothing);
+    expect(find.textContaining('Showing'), findsNothing);
+    await tester.scrollUntilVisible(find.text('Receipt 8'), 250,
+        scrollable: find.byType(Scrollable));
     await tester.pumpAndSettle();
-    expect(find.text('Showing 7 – 8 of 8 records'), findsOneWidget);
-    expect(find.text('Receipt 7'), findsOneWidget);
+    expect(find.text('Receipt 8').hitTestable(), findsOneWidget);
   });
 
   testWidgets('Walk-in Orders presents compact bills on a phone',
@@ -225,7 +285,42 @@ void main() {
         loadRecordDetails: (configuration, record, action) async {
           expect(record['id'], 'bill-4');
           viewed = true;
-          return const AdminModuleData(columns: [], records: []);
+          return const AdminModuleData(columns: [], records: [
+            {
+              'orderNo': 'POS-FLN-STR01-000004',
+              'fulfilmentType': 'WALK_IN',
+              'locationCode': 'FLN-STR01',
+              'customerName': 'Raju',
+              'customerPhone': '9876543210',
+              'orderStatus': 'COMPLETED',
+              'paymentStatus': 'PAID',
+              'subtotal': 6141.0,
+              'discountTotal': 0.0,
+              'deliveryFee': 0.0,
+              'grandTotal': 6141.0,
+              'itemCount': 1,
+              'placedAt': billedOn,
+              'items': [
+                {
+                  'upc': '2000000000245',
+                  'variantName': 'Pedigree Adult Dog Food',
+                  'quantity': 1,
+                  'unitPrice': 6141.0,
+                  'lineTotal': 6141.0,
+                }
+              ],
+              'payments': [
+                {
+                  'paymentMode': 'ONLINE',
+                  'paymentMethod': 'UPI',
+                  'amount': 6141.0,
+                  'status': 'SUCCESS',
+                  'gateway': 'RAZORPAY',
+                  'gatewayPaymentId': 'pay_example',
+                }
+              ],
+            }
+          ]);
         },
         runRowAction: (configuration, record, action) async {},
       ),
@@ -244,6 +339,82 @@ void main() {
     await tester.tap(find.byTooltip('View bill'));
     await tester.pumpAndSettle();
     expect(viewed, isTrue);
+    expect(find.text('View Bill'), findsOneWidget);
+    expect(find.text('Pedigree Adult Dog Food'), findsOneWidget);
+    expect(find.text('ONLINE · UPI'), findsOneWidget);
+    expect(find.text('pay_example'), findsOneWidget);
+  });
+
+  testWidgets('transfer actions follow the server transfer status',
+      (tester) async {
+    const item = MenuItem(code: 'receiveStock', name: 'Receive Stock');
+    const actions = [
+      {
+        'action': 'dispatch',
+        'displayName': 'Dispatch',
+        'createApi': '/transfers/{recordId}/dispatch',
+      },
+      {
+        'action': 'receive',
+        'displayName': 'Receive',
+        'createApi': '/transfers/{recordId}/receive',
+      },
+      {
+        'action': 'cancel',
+        'displayName': 'Cancel',
+        'createApi': '/transfers/{recordId}/cancel',
+      },
+    ];
+
+    Future<void> showTransfer(String status) async {
+      await tester.pumpWidget(MaterialApp(
+        home: AdminModuleScreen(
+          key: ValueKey(status),
+          item: item,
+          load: () async => AdminModuleData(
+            columns: const [
+              AdminModuleColumn('transferNo', 'Transfer'),
+              AdminModuleColumn('transferStatus', 'Status'),
+            ],
+            records: [
+              {
+                'id': 18,
+                'transferNo': 'TRF-00000018',
+                'transferStatus': status,
+              },
+            ],
+            configuration: const AdminModuleConfiguration(
+              item: item,
+              blueprint: {'rowLevelActions': actions},
+              actions: [],
+            ),
+          ),
+          runRowAction: (_, __, ___) async {},
+        ),
+      ));
+      await tester.pumpAndSettle();
+    }
+
+    bool enabled(String label) =>
+        tester
+            .widget<TextButton>(find.widgetWithText(TextButton, label))
+            .onPressed !=
+        null;
+
+    await showTransfer('READY_TO_DISPATCH');
+    expect(enabled('Dispatch'), isTrue);
+    expect(enabled('Cancel'), isTrue);
+    expect(enabled('Receive'), isFalse);
+
+    await showTransfer('DISPATCHED');
+    expect(enabled('Dispatch'), isFalse);
+    expect(enabled('Cancel'), isFalse);
+    expect(enabled('Receive'), isTrue);
+
+    await showTransfer('RECEIVED');
+    expect(enabled('Dispatch'), isFalse);
+    expect(enabled('Cancel'), isFalse);
+    expect(enabled('Receive'), isFalse);
   });
 
   testWidgets('Place order posts the server cart ID and customer details once',

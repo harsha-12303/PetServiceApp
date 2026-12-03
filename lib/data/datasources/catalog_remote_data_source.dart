@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../../api/api_exception.dart' show extractErrorMessage;
+import '../../api/records/record_utils.dart' show collectRecords;
 import '../../core/errors/app_exception.dart';
 import '../../core/network/api_config.dart';
 import '../../domain/entities/store_checkout.dart';
@@ -92,59 +93,46 @@ class CatalogRemoteDataSource {
     );
     final uri = endpoint.replace(queryParameters: {
       'size': '50',
-      ...endpoint.queryParameters,
+      ...endpoint.queryParametersAll,
       ...filters,
     });
-    final response = await _request('GET', uri, bearerToken);
-    Object? payload;
-    try {
-      payload = response.body.isEmpty ? null : jsonDecode(response.body);
-    } on FormatException {
-      throw const AppException(
-          'The product data returned by the server is invalid.');
-    }
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      if (payload is Map && payload['detail'] is String) {
-        throw AppException(payload['detail'] as String);
-      }
-      throw AppException(
-          'Could not load products (HTTP ${response.statusCode}).');
-    }
-    if (payload is List) {
-      return payload;
-    }
-    if (payload is Map && payload['records'] is List) {
-      return payload['records'] as List;
-    }
-    throw const AppException('The server returned an invalid product list.');
+    return _getCatalogRecords(uri, bearerToken, label: 'products');
   }
 
   Future<List<dynamic>> getBrands(String bearerToken) async {
     final uri = Uri.parse(
       '${ApiConfig.baseUrl}/catalog/platform/${ApiConfig.platformVersion}/api/brands',
     ).replace(queryParameters: const {'size': '50', 'page': '0'});
-    final response = await _request('GET', uri, bearerToken);
-    Object? payload;
-    try {
-      payload = response.body.isEmpty ? null : jsonDecode(response.body);
-    } on FormatException {
-      throw const AppException(
-          'The brand data returned by the server is invalid.');
+    return _getCatalogRecords(uri, bearerToken, label: 'brands');
+  }
+
+  Future<List<dynamic>> _getCatalogRecords(Uri uri, String bearerToken,
+      {required String label}) async {
+    final records = await collectRecords(uri, (page) async {
+      final response = await _request('GET', page, bearerToken);
+      final status = response.statusCode;
+      final success = status >= 200 && status < 300;
+      Object? body;
+      try {
+        final raw = utf8.decode(response.bodyBytes);
+        if (raw.trim().isNotEmpty) body = jsonDecode(raw);
+      } on FormatException {
+        if (success) {
+          throw AppException('The server returned invalid $label.');
+        }
+      }
+      if (!success) {
+        throw AppException(extractErrorMessage(body, status), status);
+      }
+      return (
+        body: status == 204 ? const [] : body,
+        headers: response.headers,
+      );
+    });
+    if (records == null) {
+      throw AppException('The server returned invalid $label.');
     }
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw AppException(
-          'Could not load brands (HTTP ${response.statusCode}).');
-    }
-    if (payload is List) {
-      return payload;
-    }
-    if (payload is Map && payload['records'] is List) {
-      return payload['records'] as List;
-    }
-    if (payload is Map && payload['data'] is List) {
-      return payload['data'] as List;
-    }
-    throw const AppException('The server returned an invalid brand list.');
+    return records;
   }
 
   Future<Map<String, dynamic>> getProductDetail(
@@ -322,8 +310,8 @@ class CatalogRemoteDataSource {
       bearerToken,
     );
     if (response.statusCode >= 200 && response.statusCode < 300) return;
-    throw AppException(extractErrorMessage(
-        _decodeOrNull(response.body), response.statusCode));
+    throw AppException(
+        extractErrorMessage(_decodeOrNull(response.body), response.statusCode));
   }
 
   Uri _checkoutBase() {
@@ -396,7 +384,13 @@ class CatalogRemoteDataSource {
 
     final lookupKeys = <String>[];
     for (final scope in scopes) {
-      for (final key in const ['orderId', 'id', '_id', 'orderNumber', 'orderNo']) {
+      for (final key in const [
+        'orderId',
+        'id',
+        '_id',
+        'orderNumber',
+        'orderNo'
+      ]) {
         final value = _text(scope[key]);
         if (value != null && !lookupKeys.contains(value)) lookupKeys.add(value);
       }

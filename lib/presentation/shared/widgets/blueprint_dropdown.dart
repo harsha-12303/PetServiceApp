@@ -59,7 +59,9 @@ class _BlueprintDropdownState extends State<BlueprintDropdown> {
                   if (ready)
                     for (final option in options.entries)
                       DropdownMenuItem(
-                          value: option.key, child: Text(option.value)),
+                          value: option.key,
+                          child: Text(option.value,
+                              overflow: TextOverflow.ellipsis)),
                 ],
                 onChanged: ready && widget.enabled ? widget.onChanged : null,
                 onSaved: widget.onSaved,

@@ -11,10 +11,17 @@ class AuthTokens {
 }
 
 class AppSession {
-  const AppSession({required this.tokens, required this.menuItems});
+  const AppSession({
+    required this.tokens,
+    required this.menuItems,
+    this.email,
+    this.menuError,
+  });
 
   final AuthTokens tokens;
   final List<MenuItem> menuItems;
+  final String? email;
+  final String? menuError;
 }
 
 class MenuItem {
@@ -22,6 +29,8 @@ class MenuItem {
       {required this.code,
       required this.name,
       this.children = const [],
+      this.path,
+      this.dashboardHint,
       this.dataTableBlueprintUrl,
       this.searchBlueprintUrl,
       this.searchApi,
@@ -34,12 +43,39 @@ class MenuItem {
 
   /// Icon name from the backend menu (usually Font Awesome, e.g. `fa-box`).
   final String? icon;
+  final String? path;
+  final String? dashboardHint;
   final List<MenuItem> children;
   final String? dataTableBlueprintUrl;
   final String? searchBlueprintUrl;
   final String? searchApi;
   final String? createApi;
   final String? dataApi;
+
+  bool get isDashboard =>
+      RegExp(r'dashboard|home', caseSensitive: false).hasMatch('$code $name');
+
+  /// Also normalizes menus saved before dashboard leaves were introduced.
+  MenuItem asDashboardLeaf() {
+    if (!isDashboard || children.isEmpty) return this;
+    final child = children
+            .where((child) =>
+                child.dataTableBlueprintUrl?.trim().isNotEmpty == true)
+            .firstOrNull ??
+        children.first;
+    return MenuItem(
+      code: code,
+      name: name,
+      icon: icon,
+      path: child.path,
+      dashboardHint: '${child.code} ${child.name}',
+      dataTableBlueprintUrl: child.dataTableBlueprintUrl,
+      searchBlueprintUrl: child.searchBlueprintUrl,
+      dataApi: child.dataApi,
+      searchApi: child.searchApi,
+      createApi: child.createApi,
+    );
+  }
 
   bool get isProductManagement => [code, name].any((value) => value
       .toLowerCase()

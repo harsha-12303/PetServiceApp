@@ -18,6 +18,8 @@ class SessionLocalDataSource {
           'bearerToken': session.tokens.bearerToken,
           'refreshToken': session.tokens.refreshToken,
           'expiresIn': session.tokens.expiresIn,
+          'email': session.email,
+          'menuError': session.menuError,
           'menuItems': session.menuItems.map(_menuToJson).toList(),
         }),
       );
@@ -43,6 +45,8 @@ class SessionLocalDataSource {
           expiresIn: value['expiresIn']?.toString() ?? '',
         ),
         menuItems: menuItems,
+        email: value['email']?.toString(),
+        menuError: value['menuError']?.toString(),
       );
     } on FormatException {
       await clear();
@@ -56,6 +60,8 @@ class SessionLocalDataSource {
         'code': item.code,
         'name': item.name,
         'icon': item.icon,
+        'path': item.path,
+        'dashboardHint': item.dashboardHint,
         'dataTableBlueprintUrl': item.dataTableBlueprintUrl,
         'dataApi': item.dataApi,
         'searchBlueprintUrl': item.searchBlueprintUrl,
@@ -68,6 +74,8 @@ class SessionLocalDataSource {
         code: value['code']?.toString() ?? '',
         name: value['name']?.toString() ?? '',
         icon: value['icon']?.toString(),
+        path: value['path']?.toString(),
+        dashboardHint: value['dashboardHint']?.toString(),
         dataTableBlueprintUrl: value['dataTableBlueprintUrl']?.toString(),
         dataApi: value['dataApi']?.toString(),
         searchBlueprintUrl: value['searchBlueprintUrl']?.toString(),
