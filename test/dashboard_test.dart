@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -15,6 +16,7 @@ import 'package:petcare_services/domain/entities/models.dart';
 import 'package:petcare_services/domain/repositories/admin_module_repository.dart';
 import 'package:petcare_services/domain/repositories/cart_quantity_store.dart';
 import 'package:petcare_services/presentation/home/dashboard/dashboard_blueprint.dart';
+import 'package:petcare_services/presentation/home/dashboard/dashboard_cards.dart';
 import 'package:petcare_services/presentation/home/dashboard/dashboard_data.dart';
 import 'package:petcare_services/presentation/home/dashboard/dashboard_screen.dart';
 import 'package:petcare_services/presentation/home/views/petwork_home_screen.dart';
@@ -311,6 +313,200 @@ void main() {
         const AdminApiResponse({'sales': 5}, {'x-total-count': '26'}));
     await tester.pumpAndSettle();
     expect(find.text('26'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('dashboard fits existing actions beside the last table when wide',
+      (tester) async {
+    addTearDown(tester.view.reset);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(900, 800);
+    const menu = MenuItem(
+        code: 'dashboard', name: 'Dashboard', dataTableBlueprintUrl: '/table');
+    final opened = <String>[];
+    await tester.pumpWidget(MaterialApp(
+      home: DashboardScreen(
+        menu: menu,
+        session: _session,
+        read: (path) async => switch (path) {
+          '/table' => const AdminApiResponse({
+              'dashboard': {'title': 'Dashboard'},
+              'sections': [
+                {
+                  'widgets': [
+                    {
+                      'widgetId': 'bills',
+                      'widgetType': 'dataTable',
+                      'displayName': 'Latest Bills',
+                      'colSpan': 6,
+                      'dataApi': '/bills',
+                      'dataGrid': [
+                        {'field': 'orderNo', 'displayName': 'Bill No'},
+                        {'field': 'customerName', 'displayName': 'Customer'},
+                        {
+                          'field': 'grandTotal',
+                          'displayName': 'Total',
+                          'format': 'currency'
+                        },
+                        {'field': 'paymentStatus', 'displayName': 'Payment'},
+                        {
+                          'field': 'placedAt',
+                          'displayName': 'Billed',
+                          'format': 'relativeTime'
+                        },
+                      ],
+                      'rowLevelActions': [
+                        {
+                          'action': 'view',
+                          'displayName': 'View Bill',
+                          'dataApi': '/orders/{recordId}'
+                        },
+                        {
+                          'action': 'print',
+                          'displayName': 'Print Bill',
+                          'dataApi': '/orders/{recordId}/print'
+                        },
+                      ],
+                    },
+                    {
+                      'widgetId': 'stock',
+                      'widgetType': 'dataTable',
+                      'displayName': 'Running Low',
+                      'colSpan': 12,
+                      'dataApi': '/stock',
+                      'viewAll': {'blueprintApi': '/stockDataTable'},
+                      'dataGrid': [
+                        {
+                          'field': 'variantName',
+                          'displayName': 'Product / Size'
+                        },
+                        {'field': 'upc', 'displayName': 'UPC'},
+                        {'field': 'onHand', 'displayName': 'On Hand'},
+                        {'field': 'reserved', 'displayName': 'Reserved'},
+                        {'field': 'available', 'displayName': 'Available'},
+                      ],
+                    },
+                  ],
+                },
+                {
+                  'sectionId': 'quickActions',
+                  'title': 'Quick Actions',
+                  'widgets': [
+                    {
+                      'widgetId': 'storeActions',
+                      'widgetType': 'quickActions',
+                      'displayName': 'Store Actions',
+                      'actions': [
+                        {'action': 'New Bill', 'blueprintApi': '/newBill'},
+                        {'action': 'Checkout Cart', 'blueprintApi': '/cart'},
+                        {
+                          'action': 'Receive Stock',
+                          'blueprintApi': '/receiveStock'
+                        },
+                        {
+                          'action': 'Stock Movements',
+                          'blueprintApi': '/movements'
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            }, {}),
+          '/stock' => const AdminApiResponse({
+              'records': [
+                {
+                  'variantName':
+                      'Dog Food with a long product name and a pack size that needs room in a dashboard table',
+                  'upc': '3000000000225',
+                  'onHand': 1,
+                  'available': 1
+                },
+                {
+                  'variantName': 'Cat Food',
+                  'upc': '3000000000226',
+                  'onHand': 2,
+                  'available': 2
+                },
+              ],
+            }, {}),
+          '/bills' => const AdminApiResponse({
+              'records': [
+                {
+                  'id': 15,
+                  'orderNo': 'POS-KPHB-STR01-000015',
+                  'customerName': 'A customer with a longer name',
+                  'grandTotal': 2445,
+                  'paymentStatus': 'PAID',
+                  'placedAt': '2026-12-04T02:30:00Z',
+                },
+              ],
+            }, {}),
+          _ => throw StateError('Unexpected dashboard request: $path'),
+        },
+        loadFilter: (_) async => throw StateError('Unexpected filter'),
+        openBlueprint: (_, path, __) async {
+          opened.add(path);
+        },
+        openRow: (_, __, ___) async {},
+        drawer: const Drawer(),
+        onLogout: () {},
+      ),
+    ));
+    await tester.pumpAndSettle();
+    double upcWidth() =>
+        tester.getTopLeft(find.text('ON HAND')).dx -
+        tester.getTopLeft(find.text('UPC')).dx;
+    final originalWidth = upcWidth();
+    expect(originalWidth, lessThan(210));
+
+    for (final size in [const Size(1280, 800), const Size(800, 1280)]) {
+      tester.view.physicalSize = size;
+      await tester.pumpAndSettle();
+      expect(upcWidth(), closeTo(originalWidth, 0.01));
+      final upc = find.text('3000000000225');
+      expect(
+          tester.renderObject<RenderParagraph>(upc).didExceedMaxLines, isFalse);
+      final available = find.text('AVAILABLE');
+      final table = find.ancestor(of: available, matching: find.byType(Table));
+      final panel =
+          find.ancestor(of: available, matching: find.byType(DashboardPanel));
+      final tableRight = tester.getRect(table).right;
+      final stockPanel = tester.getRect(panel);
+      final actionsPanel = tester.getRect(find.ancestor(
+          of: find.text('Store Actions'),
+          matching: find.byType(DashboardPanel)));
+      final billsPanel = tester.getRect(find.ancestor(
+          of: find.text('Latest Bills'),
+          matching: find.byType(DashboardPanel)));
+      final panelRight = stockPanel.right;
+      expect(tableRight, lessThan(size.width));
+      expect(panelRight - tableRight,
+          closeTo(DashboardPanel.contentPadding.right, 0.01));
+      expect(actionsPanel.right, closeTo(size.width - 16, 0.01));
+      expect(billsPanel.right, closeTo(size.width - 16, 0.01));
+      if (size.width == 1280) {
+        expect(actionsPanel.top, closeTo(stockPanel.top, 0.01));
+        expect(actionsPanel.left - panelRight, closeTo(16, 0.01));
+        expect(find.text('Receive Stock'), findsOneWidget);
+        await tester.tap(find.text('Receive Stock'));
+        await tester.pumpAndSettle();
+        expect(opened, ['/receiveStock']);
+      } else {
+        expect(actionsPanel.left, stockPanel.left);
+        expect(actionsPanel.top, greaterThan(stockPanel.bottom));
+      }
+      final viewBill = find.byTooltip('View Bill').hitTestable();
+      final printBill = find.byTooltip('Print Bill').hitTestable();
+      expect(viewBill, findsOneWidget);
+      expect(printBill, findsOneWidget);
+      expect(tester.getCenter(viewBill).dy, tester.getCenter(printBill).dy);
+    }
+
+    tester.view.physicalSize = const Size(360, 800);
+    await tester.pumpAndSettle();
+    expect(find.byType(Table), findsNothing);
+    expect(find.text('3000000000225'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
