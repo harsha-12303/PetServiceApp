@@ -1,6 +1,6 @@
 abstract final class ApiConfig {
   static const baseUrl =
-      'https://july-feet-chronic-illustrated.trycloudflare.com';
+      'https://micro-individual-fog-critical.trycloudflare.com';
   static const platformVersion = 'v1';
   static const checkoutBaseUrl =
       String.fromEnvironment('CHECKOUT_BASE_URL', defaultValue: baseUrl);
