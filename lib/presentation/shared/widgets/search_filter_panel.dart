@@ -4,6 +4,7 @@ import '../../../core/constants/app_colors.dart';
 import '../../../domain/repositories/admin_module_repository.dart';
 import 'blueprint_dropdown.dart';
 import 'search_field_style.dart';
+import 'search_filter_dropdown.dart';
 
 /// The Filters box: every non-quick search field, in one column on phones
 /// and two on tablets, with Clear / Apply pinned at the bottom.
@@ -238,6 +239,7 @@ class _SearchFilterPanelState extends State<SearchFilterPanel> {
         values: _values,
         decoration: decoration,
         onChanged: change,
+        useAnchoredMenu: true,
       );
     }
     final options = field.options;
@@ -259,20 +261,10 @@ class _SearchFilterPanelState extends State<SearchFilterPanel> {
         onChanged: change,
       );
     }
-    return DropdownButtonFormField<String>(
-      key: ObjectKey(field),
-      initialValue: _selectedValue(field) ?? '',
-      isExpanded: true,
+    return SearchFilterDropdown(
+      value: _selectedValue(field),
       decoration: decoration,
-      borderRadius: BorderRadius.circular(14),
-      items: [
-        const DropdownMenuItem(value: '', child: Text('All')),
-        for (final option in options.entries)
-          DropdownMenuItem(
-            value: option.key,
-            child: Text(option.value, overflow: TextOverflow.ellipsis),
-          ),
-      ],
+      options: options,
       onChanged: change,
     );
   }

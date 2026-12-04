@@ -44,6 +44,8 @@ class StoreCheckoutResult {
     this.paymentMode,
     this.upiQr,
     this.lookupKeys = const [],
+    this.order = const {},
+    this.paymentConfirmed = false,
   });
 
   final String? orderNumber;
@@ -51,6 +53,8 @@ class StoreCheckoutResult {
   /// Mode echoed by the server; may be null.
   final StorePaymentMode? paymentMode;
   final UpiQr? upiQr;
+  final Map<String, dynamic> order;
+  final bool paymentConfirmed;
 
   /// Keys that can identify the order in GET /orders/api/orders/{key}.
   final List<String> lookupKeys;

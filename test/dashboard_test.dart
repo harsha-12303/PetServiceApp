@@ -295,7 +295,6 @@ void main() {
         openBlueprint: (_, __, ___) async {},
         openRow: (_, __, ___) async {},
         drawer: const Drawer(),
-        onLogout: () {},
       ),
     ));
     await tester.pumpAndSettle();
@@ -427,7 +426,8 @@ void main() {
     expect(writes, ['/bills']);
     expect(summaryReads, 3);
 
-    expect(find.byTooltip('Sign out'), findsOneWidget);
+    expect(find.byTooltip('Profile'), findsOneWidget);
+    expect(find.byTooltip('Sign out'), findsNothing);
     await tester.tap(find.byTooltip('Open navigation menu'));
     await tester.pumpAndSettle();
     expect(find.text('Logout'), findsOneWidget);
@@ -440,7 +440,76 @@ void main() {
     expect(find.text('Logout'), findsNothing);
     await tester.tap(find.text('Dashboard'));
     await tester.pumpAndSettle();
-    expect(find.byTooltip('Sign out'), findsOneWidget);
+    expect(find.byTooltip('Profile'), findsOneWidget);
+    expect(find.byTooltip('Sign out'), findsNothing);
+  });
+
+  testWidgets('Profile reads the signed-in account and offers home logout',
+      (tester) async {
+    final firstResponse = Completer<http.Response>();
+    var reads = 0;
+    var logouts = 0;
+    final client = MockClient((request) async {
+      expect(request.method, 'GET');
+      expect(request.url.path, '/users/api/me');
+      expect(request.headers['authorization'], 'Bearer token');
+      if (++reads == 1) return firstResponse.future;
+      return http.Response(
+          jsonEncode({
+            'id': 5,
+            'name': 'Test Store',
+            'email': 'store@example.com',
+            'phone': '+910000000001',
+            'profileCode': 'STR-MNGR',
+            'locationCode': 'TEST-STR01',
+            'firebaseUserId': 'internal-test-id',
+          }),
+          200);
+    });
+    await tester.pumpWidget(MaterialApp(
+      home: PetWorkHomeScreen(
+        session: _session,
+        catalogRepository:
+            CatalogRepositoryImpl(CatalogRemoteDataSource(client: client)),
+        cartQuantityStore: _NoCart(),
+        adminModuleRepository:
+            AdminModuleRepositoryImpl((_) async => [], client: client),
+        loginScreenBuilder: () => const Scaffold(body: Text('Sign in')),
+        onLogout: () async => logouts++,
+      ),
+    ));
+    expect(reads, 0);
+    expect(find.byTooltip('Sign out'), findsNothing);
+    await tester.tap(find.byTooltip('Profile'));
+    await tester.pump();
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+    firstResponse.complete(http.Response('{"detail":"Try later"}', 503));
+    await tester.pumpAndSettle();
+    expect(find.text('Try later'), findsOneWidget);
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle();
+
+    for (final text in [
+      'Name',
+      'Test Store',
+      'Email',
+      'store@example.com',
+      'Phone',
+      '+910000000001',
+      'Role',
+      'STR-MNGR',
+      'Location',
+      'TEST-STR01',
+    ]) {
+      expect(find.text(text), findsOneWidget);
+    }
+    expect(find.text('internal-test-id'), findsNothing);
+    expect(reads, 2);
+    await tester.tap(find.text('Logout'));
+    await tester.pumpAndSettle();
+    expect(logouts, 1);
+    expect(find.text('Sign in'), findsOneWidget);
   });
 }
 

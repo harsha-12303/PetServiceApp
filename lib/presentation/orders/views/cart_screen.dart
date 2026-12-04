@@ -63,6 +63,17 @@ class _CartScreenState extends State<CartScreen> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
   }
 
+  Future<void> _openCheckout() async {
+    final completed = await Navigator.of(context).push<bool>(MaterialPageRoute(
+      builder: (_) => CheckoutScreen(
+        bearerToken: widget.bearerToken,
+        catalogRepository: widget.catalogRepository,
+        cartViewModel: _viewModel,
+      ),
+    ));
+    if (mounted && completed == true) Navigator.of(context).pop(true);
+  }
+
   @override
   Widget build(BuildContext context) {
     final summary = _CartSummary.fromItems(_viewModel.items);
@@ -110,13 +121,7 @@ class _CartScreenState extends State<CartScreen> {
               minimum: const EdgeInsets.fromLTRB(12, 8, 12, 8),
               child: _CheckoutBar(
                 total: summary.total,
-                onCheckout: () => Navigator.of(context).push(MaterialPageRoute(
-                  builder: (_) => CheckoutScreen(
-                    bearerToken: widget.bearerToken,
-                    catalogRepository: widget.catalogRepository,
-                    cartViewModel: _viewModel,
-                  ),
-                )),
+                onCheckout: _openCheckout,
               ),
             ),
     );

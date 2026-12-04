@@ -87,7 +87,8 @@ void main() {
     expect(store.saved, isNull);
   });
 
-  testWidgets('the home screen opens the Profile page', (tester) async {
+  testWidgets('the home screen opens and dismisses the Profile dialog',
+      (tester) async {
     await _pump(tester, _Store());
     await tester.enterText(find.byType(TextFormField).first, 'admin@x.com');
     await tester.enterText(find.byType(TextFormField).last, 'secret');
@@ -97,9 +98,10 @@ void main() {
     expect(find.byIcon(Icons.menu_rounded), findsOneWidget);
     await tester.tap(find.byTooltip('Profile'));
     await tester.pumpAndSettle();
-    expect(find.text('Profile'), findsOneWidget);
-    await tester.pageBack();
+    expect(find.byType(Dialog), findsOneWidget);
+    await tester.tapAt(const Offset(8, 120));
     await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsNothing);
     expect(find.byTooltip('Profile'), findsOneWidget);
   });
 }

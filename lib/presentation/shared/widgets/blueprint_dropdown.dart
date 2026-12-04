@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../domain/repositories/admin_module_repository.dart';
+import 'search_filter_dropdown.dart';
 
 class BlueprintDropdown extends StatefulWidget {
   const BlueprintDropdown({
@@ -13,6 +14,7 @@ class BlueprintDropdown extends StatefulWidget {
     this.onSaved,
     this.emptyLabel = 'All',
     this.enabled = true,
+    this.useAnchoredMenu = false,
   });
 
   final SearchFilterField field;
@@ -23,6 +25,7 @@ class BlueprintDropdown extends StatefulWidget {
   final FormFieldSetter<String>? onSaved;
   final String emptyLabel;
   final bool enabled;
+  final bool useAnchoredMenu;
 
   @override
   State<BlueprintDropdown> createState() => _BlueprintDropdownState();
@@ -42,31 +45,42 @@ class _BlueprintDropdownState extends State<BlueprintDropdown> {
           final ready = snapshot.connectionState == ConnectionState.done &&
               !snapshot.hasError;
           final current = widget.values[widget.field.field];
+          final value = ready && options.containsKey(current) ? current : '';
+          final emptyLabel = ready ? widget.emptyLabel : 'Loading options…';
+          final onChanged = ready && widget.enabled ? widget.onChanged : null;
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              DropdownButtonFormField<String>(
-                key: ValueKey(ready),
-                isExpanded: true,
-                initialValue:
-                    ready && options.containsKey(current) ? current : '',
-                decoration: widget.decoration,
-                items: [
-                  DropdownMenuItem(
-                    value: '',
-                    child: Text(ready ? widget.emptyLabel : 'Loading options…'),
-                  ),
-                  if (ready)
-                    for (final option in options.entries)
-                      DropdownMenuItem(
-                          value: option.key,
-                          child: Text(option.value,
-                              overflow: TextOverflow.ellipsis)),
-                ],
-                onChanged: ready && widget.enabled ? widget.onChanged : null,
-                onSaved: widget.onSaved,
-                validator: widget.validator,
-              ),
+              if (widget.useAnchoredMenu)
+                SearchFilterDropdown(
+                  options: ready ? options : const {},
+                  value: value,
+                  emptyLabel: emptyLabel,
+                  decoration: widget.decoration,
+                  onChanged: onChanged,
+                )
+              else
+                DropdownButtonFormField<String>(
+                  key: ValueKey(ready),
+                  isExpanded: true,
+                  initialValue: value,
+                  decoration: widget.decoration,
+                  items: [
+                    DropdownMenuItem(
+                      value: '',
+                      child: Text(emptyLabel),
+                    ),
+                    if (ready)
+                      for (final option in options.entries)
+                        DropdownMenuItem(
+                            value: option.key,
+                            child: Text(option.value,
+                                overflow: TextOverflow.ellipsis)),
+                  ],
+                  onChanged: onChanged,
+                  onSaved: widget.onSaved,
+                  validator: widget.validator,
+                ),
               if (snapshot.hasError)
                 TextButton(
                   onPressed: () {

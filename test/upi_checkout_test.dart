@@ -15,12 +15,14 @@ const _orderNumber = 'POS-FLN-STR01-000009';
 /// Fake backend for the store checkout: cart, ONLINE checkout with a UPI QR,
 /// order status lookups and cancel-payment.
 class _Backend {
-  _Backend({this.statuses = const {}, this.cancelStatus = 200});
+  _Backend(
+      {this.statuses = const {}, this.cancelStatus = 200, this.withQr = true});
 
   /// Status code (or payment status string) to return per lookup key, in
   /// order of calls; the last entry repeats.
   final Map<String, List<Object>> statuses;
   final int cancelStatus;
+  final bool withQr;
 
   bool checkedOut = false;
   final checkoutBodies = <Object?>[];
@@ -37,12 +39,13 @@ class _Backend {
           jsonEncode({
             'orderNumber': _orderNumber,
             'orderId': 'ord_1',
-            'upiQr': {
-              'imageUrl': 'https://rzp.io/i/qr_NxY7abc123.png',
-              'amount': 1485.0,
-              'expiresAt': '2026-12-02T10:03:00Z',
-              'expiresInSeconds': 180,
-            },
+            if (withQr)
+              'upiQr': {
+                'imageUrl': 'https://rzp.io/i/qr_NxY7abc123.png',
+                'amount': 1485.0,
+                'expiresAt': '2026-12-02T10:03:00Z',
+                'expiresInSeconds': 180,
+              },
             'itemCount': 3,
             'paymentMode': null,
           }),
@@ -52,8 +55,8 @@ class _Backend {
       cancels.add(path);
       return cancelStatus == 200
           ? http.Response('', 200)
-          : http.Response(jsonEncode({'detail': 'Payment already captured'}),
-              cancelStatus);
+          : http.Response(
+              jsonEncode({'detail': 'Payment already captured'}), cancelStatus);
     }
     if (request.method == 'GET' && path.endsWith('/payment-status')) {
       final segments = request.url.pathSegments;
@@ -99,15 +102,15 @@ Future<void> _settle(WidgetTester tester) async {
 Future<void> _placeOnlineOrder(WidgetTester tester, _Backend backend) async {
   await tester.binding.setSurfaceSize(const Size(400, 900));
   addTearDown(() => tester.binding.setSurfaceSize(null));
-  final catalog = CatalogRepositoryImpl(
-      CatalogRemoteDataSource(client: backend.client));
+  final catalog =
+      CatalogRepositoryImpl(CatalogRemoteDataSource(client: backend.client));
   await tester.pumpWidget(MaterialApp(
     home: Builder(
       builder: (context) => Scaffold(
         body: TextButton(
           onPressed: () => Navigator.of(context).push(MaterialPageRoute(
-            builder: (_) =>
-                CheckoutScreen(bearerToken: 'token', catalogRepository: catalog),
+            builder: (_) => CheckoutScreen(
+                bearerToken: 'token', catalogRepository: catalog),
           )),
           child: const Text('open checkout'),
         ),
@@ -179,14 +182,35 @@ void main() {
 
     await tester.pump(const Duration(milliseconds: 700));
     await tester.pumpAndSettle();
-    expect(find.text('Order placed successfully.'), findsOneWidget);
-    expect(find.text('Order $_orderNumber'), findsOneWidget);
+    expect(find.text('Order placed'), findsOneWidget);
+    expect(find.text('Order no. $_orderNumber', findRichText: true),
+        findsOneWidget);
     expect(find.text('₹1,485 for Kiran S, paid online (UPI).'), findsOneWidget);
 
     // No more polling once paid.
     final count = backend.lookups.length;
     await tester.pump(const Duration(seconds: 20));
     expect(backend.lookups, hasLength(count));
+    await tester.tap(find.text('Print receipt'));
+    await tester.pumpAndSettle();
+    expect(find.text('Kibble'), findsOneWidget);
+    expect(
+        find.text('Mode of payment: UPI', findRichText: true), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    expect(find.text('open checkout'), findsOneWidget);
+  }, variant: const TargetPlatformVariant({TargetPlatform.iOS}));
+
+  testWidgets('Unconfirmed ONLINE checkout without a QR stays unpaid',
+      (tester) async {
+    final backend = _Backend(withQr: false);
+    await _placeOnlineOrder(tester, backend);
+    expect(find.text('Order placed'), findsNothing);
+    expect(find.text('open checkout'), findsOneWidget);
+    expect(find.text('The order was created. Payment has not been confirmed.'),
+        findsOneWidget);
   });
 
   testWidgets('Stops polling when every lookup key is rejected',
@@ -220,11 +244,10 @@ void main() {
     expect(find.text('Cancel this payment?'), findsOneWidget);
     await tester.tap(find.text('Yes, cancel'));
     await _settle(tester);
-    expect(backend.cancels,
-        ['/orders/api/orders/$_orderNumber/cancel-payment']);
-    expect(find.text('Payment cancelled'), findsWidgets);
     expect(
-        find.text('The UPI payment for order $_orderNumber was cancelled.'),
+        backend.cancels, ['/orders/api/orders/$_orderNumber/cancel-payment']);
+    expect(find.text('Payment cancelled'), findsWidgets);
+    expect(find.text('The UPI payment for order $_orderNumber was cancelled.'),
         findsOneWidget);
 
     final lookups = backend.lookups.length;
@@ -265,8 +288,8 @@ void main() {
       '{"payment":{"status":"CAPTURED"}}',
     ];
     for (final body in bodies) {
-      final source = CatalogRemoteDataSource(
-          client: MockClient((request) async {
+      final source =
+          CatalogRemoteDataSource(client: MockClient((request) async {
         expect(request.url.path,
             '/orders/api/orders/$_orderNumber/payment-status');
         return http.Response(body, 200);

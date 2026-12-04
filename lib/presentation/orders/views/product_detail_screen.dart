@@ -252,13 +252,14 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
   }
 
   Future<void> _openCart() async {
-    await Navigator.of(context).push(MaterialPageRoute(
+    final completed = await Navigator.of(context).push<bool>(MaterialPageRoute(
       builder: (_) => CartScreen(
         bearerToken: widget.bearerToken,
         catalogRepository: widget.catalogRepository,
         cartViewModel: _cartViewModel,
       ),
     ));
+    if (mounted && completed == true) Navigator.of(context).pop();
   }
 }
 

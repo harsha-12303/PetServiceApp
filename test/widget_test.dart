@@ -27,11 +27,13 @@ import 'package:petcare_services/presentation/home/views/module_record_group.dar
 import 'package:petcare_services/presentation/shared/widgets/blueprint_search_bar.dart';
 import 'package:petcare_services/presentation/shared/widgets/blueprint_product_card.dart';
 import 'package:petcare_services/presentation/shared/widgets/product_card.dart';
+import 'package:petcare_services/presentation/shared/widgets/search_filter_dropdown.dart';
 import 'package:petcare_services/presentation/orders/viewmodels/cart_view_model.dart';
 import 'package:petcare_services/presentation/orders/viewmodels/create_order_view_model.dart';
 import 'package:petcare_services/presentation/orders/views/product_detail_screen.dart';
 import 'package:petcare_services/presentation/orders/views/create_order_screen.dart';
 import 'package:petcare_services/presentation/orders/views/checkout_screen.dart';
+import 'package:petcare_services/presentation/orders/views/cart_screen.dart';
 
 void main() {
   testWidgets('phone quick dropdowns share a row beside Filters',
@@ -90,6 +92,64 @@ void main() {
     expect(applied, {'petType': 'DOG'});
     expect(tester.takeException(), isNull);
   });
+
+  for (final remote in [false, true]) {
+    testWidgets('Long filter menu stays anchored after a selection ($remote)',
+        (tester) async {
+      addTearDown(tester.view.reset);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1280, 800);
+      final options = {for (var i = 1; i <= 20; i++) '$i': 'Brand $i'};
+      Map<String, String>? applied;
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: BlueprintSearchBar(
+            load: () async => [
+              SearchFilterField(
+                field: 'brand',
+                label: 'Brand',
+                quickSearch: false,
+                options: remote ? null : options,
+                loadOptions: remote ? (_) async => options : null,
+              ),
+            ],
+            values: const {'brand': '1'},
+            onChanged: (values) => applied = values,
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Filters'));
+      await tester.pumpAndSettle();
+
+      final field = find.byType(SearchFilterDropdown);
+      final all = find.widgetWithText(MenuItemButton, 'All');
+      final menu =
+          find.ancestor(of: all, matching: find.byType(Scrollable)).first;
+      await tester.tap(field);
+      await tester.pumpAndSettle();
+      final position = tester.getRect(menu);
+      expect(position.top, greaterThanOrEqualTo(tester.getRect(field).bottom));
+      expect(position.height, lessThanOrEqualTo(240));
+
+      final next = find.widgetWithText(MenuItemButton, 'Brand 9');
+      await tester.scrollUntilVisible(next, 160, scrollable: menu);
+      await tester.tap(next);
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: field, matching: find.text('Brand 9')),
+          findsOneWidget);
+
+      await tester.tap(field);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(menu), position);
+      expect(all.hitTestable(), findsOneWidget);
+      await tester.tap(all);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Apply filters'));
+      await tester.pumpAndSettle();
+      expect(applied, isEmpty);
+    });
+  }
 
   testWidgets('secondary text searches use side-by-side columns',
       (tester) async {
@@ -450,8 +510,22 @@ void main() {
       }),
     ));
     await tester.pumpWidget(MaterialApp(
-      home: CheckoutScreen(bearerToken: 'token', catalogRepository: catalog),
+      home: Builder(
+        builder: (context) => Scaffold(
+          appBar: AppBar(title: const Text('Products')),
+          body: TextButton(
+            onPressed: () => Navigator.of(context).push<bool>(MaterialPageRoute(
+              builder: (_) =>
+                  CartScreen(bearerToken: 'token', catalogRepository: catalog),
+            )),
+            child: const Text('Open cart'),
+          ),
+        ),
+      ),
     ));
+    await tester.tap(find.text('Open cart'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Checkout'));
     await tester.pumpAndSettle();
     final placeOrder = find.text('Place order');
     await tester.tap(placeOrder);
@@ -480,12 +554,40 @@ void main() {
           .onPressed,
       isNull,
     );
-    orderResponse.complete(http.Response('', 201));
+    orderResponse.complete(http.Response(
+        jsonEncode({
+          'data': {
+            'order': {
+              'orderNo': 'POS-42',
+              'customerName': 'Kiran S',
+              'grandTotal': 55,
+              'items': [
+                {'variantName': 'Kibble 1 kg', 'quantity': 1, 'unitPrice': 55},
+              ],
+            }
+          },
+        }),
+        201));
     await tester.pumpAndSettle();
-    expect(find.text('Order placed successfully.'), findsOneWidget);
+    expect(find.text('Order placed'), findsOneWidget);
+    expect(find.text('Order no. POS-42', findRichText: true), findsOneWidget);
+    expect(find.text('₹55 for Kiran S, paid in cash.'), findsOneWidget);
+    await tester.tap(find.text('Print receipt'));
+    await tester.pumpAndSettle();
+    expect(find.text('POS-42'), findsOneWidget);
+    expect(find.text('Kibble 1 kg'), findsOneWidget);
+    expect(
+        find.text('Mode of payment: CASH', findRichText: true), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    expect(find.text('Products'), findsOneWidget);
+    expect(find.byType(CartScreen), findsNothing);
+    expect(find.byType(CheckoutScreen), findsNothing);
     expect(writes, hasLength(1));
     expect(cartReads, 3);
-  });
+  }, variant: const TargetPlatformVariant({TargetPlatform.iOS}));
 
   testWidgets('Checkout validates customer name and a ten-digit mobile number',
       (tester) async {
@@ -1227,7 +1329,7 @@ void main() {
       ),
     ));
     await tester.pumpAndSettle();
-    expect(find.byType(DropdownButtonFormField<String>), findsNWidgets(2));
+    expect(find.byType(SearchFilterDropdown), findsNWidgets(2));
     expect(optionRequests, isEmpty);
     expect(find.text('Nothing here yet.'), findsOneWidget);
 
@@ -1249,7 +1351,7 @@ void main() {
     await select(
       find.descendant(
         of: find.byKey(const ValueKey('filter-box-brandCode')),
-        matching: find.byType(DropdownButtonFormField<String>),
+        matching: find.byType(SearchFilterDropdown),
       ),
       'Cat-brand',
     );
@@ -2437,7 +2539,7 @@ void main() {
     ));
     await tester.pumpAndSettle();
     final filters = find.byTooltip('Filters');
-    final dropdown = find.byType(DropdownButtonFormField<String>);
+    final dropdown = find.byType(SearchFilterDropdown);
     await tester.tap(filters);
     await tester.pumpAndSettle();
     await tester.tap(dropdown);
