@@ -2698,7 +2698,8 @@ void main() {
     expect(find.text('2000000000243'), findsNothing);
     // Header Cart action (top right) reads the cart's dataApi.
     expect(requests, contains('GET /orders/platform/v1/api/cart'));
-    expect(find.text('Cart'), findsOneWidget);
+    expect(find.byTooltip('Cart'), findsOneWidget);
+    expect(_cartBadge(''), findsNothing);
 
     // Add + posts the UPC and the new quantity to the createApi.
     await tester.tap(find.text('Add +'));
@@ -2706,11 +2707,11 @@ void main() {
     expect(cartBodies, [
       {'upc': '2000000000243', 'quantity': 1},
     ]);
-    expect(find.text('Cart (1)'), findsOneWidget);
+    expect(_cartBadge('1'), findsOneWidget);
     await tester.tap(find.byTooltip('Increase quantity'));
     await tester.pumpAndSettle();
     expect(cartBodies.last, {'upc': '2000000000243', 'quantity': 2});
-    expect(find.text('Cart (2)'), findsOneWidget);
+    expect(_cartBadge('2'), findsOneWidget);
     // Down to 0 removes the whole line from the store cart.
     await tester.tap(find.byTooltip('Decrease quantity'));
     await tester.pumpAndSettle();
@@ -2718,7 +2719,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(requests.last, 'DELETE /orders/api/storecart/2000000000243');
     expect(find.text('Add +'), findsOneWidget);
-    expect(find.text('Cart'), findsOneWidget);
+    expect(find.byTooltip('Cart'), findsOneWidget);
+    expect(_cartBadge(''), findsNothing);
 
     // Phone: same cards, 2 per row, mobileDisplay: false columns hidden.
     tester.view.physicalSize = const Size(360, 800);
@@ -3577,3 +3579,10 @@ Map<String, List<String>> _multipartFields(http.Request request) {
   }
   return out;
 }
+
+/// The count badge on the catalogue header's icon-only cart button
+/// ('' matches any badge text).
+Finder _cartBadge(String count) => find.descendant(
+      of: find.byKey(const ValueKey('header-cart')),
+      matching: count.isEmpty ? find.byType(Text) : find.text(count),
+    );
