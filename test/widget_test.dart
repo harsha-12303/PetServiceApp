@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -405,7 +406,7 @@ void main() {
     expect(find.text('pay_example'), findsOneWidget);
   });
 
-  testWidgets('transfer actions follow the server transfer status',
+  testWidgets('transfer actions follow status and badges stay on one line',
       (tester) async {
     const item = MenuItem(code: 'receiveStock', name: 'Receive Stock');
     const actions = [
@@ -426,10 +427,10 @@ void main() {
       },
     ];
 
-    Future<void> showTransfer(String status) async {
+    Future<void> showTransfer(String status, {bool table = false}) async {
       await tester.pumpWidget(MaterialApp(
         home: AdminModuleScreen(
-          key: ValueKey(status),
+          key: ValueKey((status, table)),
           item: item,
           load: () async => AdminModuleData(
             columns: const [
@@ -443,10 +444,13 @@ void main() {
                 'transferStatus': status,
               },
             ],
-            configuration: const AdminModuleConfiguration(
+            configuration: AdminModuleConfiguration(
               item: item,
-              blueprint: {'rowLevelActions': actions},
-              actions: [],
+              blueprint: {
+                'rowLevelActions': actions,
+                if (table) 'defaultDisplayMode': 'table',
+              },
+              actions: const [],
             ),
           ),
           runRowAction: (_, __, ___) async {},
@@ -474,6 +478,16 @@ void main() {
     await showTransfer('RECEIVED');
     expect(enabled('Dispatch'), isFalse);
     expect(enabled('Cancel'), isFalse);
+    expect(enabled('Receive'), isFalse);
+
+    addTearDown(tester.view.reset);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 800);
+    await showTransfer('RECEIVED', table: true);
+    final status = find.text('RECEIVED');
+    expect(tester.widget<Text>(status).maxLines, 1);
+    expect(tester.renderObject<RenderParagraph>(status).didExceedMaxLines,
+        isFalse);
     expect(enabled('Receive'), isFalse);
   });
 

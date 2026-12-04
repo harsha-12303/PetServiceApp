@@ -484,6 +484,33 @@ class _BlueprintRecordCard extends StatelessWidget {
     return '$day · $time';
   }
 
+  Widget _statusBadge(String label) {
+    final positive = const {'cash', 'received', 'completed', 'paid'}
+        .contains(label.toLowerCase());
+    return Tooltip(
+      message: label,
+      excludeFromSemantics: true,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: positive ? const Color(0xFFD8F3DC) : AppColors.primaryTint,
+          borderRadius: BorderRadius.circular(30),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: positive ? const Color(0xFF185829) : AppColors.primaryDark,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final date = _find(_dateFields);
@@ -512,9 +539,6 @@ class _BlueprintRecordCard extends StatelessWidget {
           color: AppColors.primaryDark,
           fontWeight: FontWeight.w800,
         );
-    final positiveStatus = status != null &&
-        const {'cash', 'received', 'completed', 'paid'}
-            .contains(_text(status).toLowerCase());
     return Card(
       margin: EdgeInsets.zero,
       color: AppColors.card,
@@ -545,68 +569,52 @@ class _BlueprintRecordCard extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       if (title != null || status != null)
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              flex: 3,
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  if (title != null && namedTitle == null)
-                                    Text(title.label,
-                                        style: const TextStyle(
-                                          color: AppColors.textMuted,
-                                          fontSize: 12,
-                                        )),
-                                  if (title != null)
-                                    Tooltip(
-                                      message: _text(title),
-                                      excludeFromSemantics: true,
-                                      child: Text(
-                                        _text(title),
-                                        style: titleStyle,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
+                        LayoutBuilder(
+                            builder: (context, constraints) => Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          if (title != null &&
+                                              namedTitle == null)
+                                            Text(title.label,
+                                                style: const TextStyle(
+                                                  color: AppColors.textMuted,
+                                                  fontSize: 12,
+                                                )),
+                                          if (title != null)
+                                            Tooltip(
+                                              message: _text(title),
+                                              excludeFromSemantics: true,
+                                              child: Text(
+                                                _text(title),
+                                                style: titleStyle,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                          if (date != null)
+                                            Text(_date(context, date),
+                                                style: const TextStyle(
+                                                    color:
+                                                        AppColors.textMuted)),
+                                        ],
                                       ),
                                     ),
-                                  if (date != null)
-                                    Text(_date(context, date),
-                                        style: const TextStyle(
-                                            color: AppColors.textMuted)),
-                                ],
-                              ),
-                            ),
-                            if (status != null) ...[
-                              const SizedBox(width: 8),
-                              Flexible(
-                                child: Align(
-                                  alignment: AlignmentDirectional.topEnd,
-                                  child: DecoratedBox(
-                                    decoration: BoxDecoration(
-                                      color: positiveStatus
-                                          ? const Color(0xFFD8F3DC)
-                                          : AppColors.primaryTint,
-                                      borderRadius: BorderRadius.circular(30),
-                                    ),
-                                    child: Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 10, vertical: 5),
-                                      child: Text(
-                                        _text(status),
-                                        style: TextStyle(
-                                            color: positiveStatus
-                                                ? const Color(0xFF185829)
-                                                : AppColors.primaryDark,
-                                            fontWeight: FontWeight.w800),
+                                    if (status != null) ...[
+                                      const SizedBox(width: 8),
+                                      ConstrainedBox(
+                                        constraints: BoxConstraints(
+                                          maxWidth: constraints.maxWidth * 0.55,
+                                        ),
+                                        child: _statusBadge(_text(status)),
                                       ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ],
-                        )
+                                    ],
+                                  ],
+                                ))
                       else if (date != null)
                         Text(_date(context, date)),
                       if (fields.isNotEmpty) ...[

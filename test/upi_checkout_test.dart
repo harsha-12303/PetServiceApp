@@ -9,6 +9,7 @@ import 'package:petcare_services/data/datasources/catalog_remote_data_source.dar
 import 'package:petcare_services/data/repositories/catalog_repository_impl.dart';
 import 'package:petcare_services/domain/entities/store_checkout.dart';
 import 'package:petcare_services/presentation/orders/views/checkout_screen.dart';
+import 'package:petcare_services/presentation/orders/views/upi_payment_screen.dart';
 
 const _orderNumber = 'POS-FLN-STR01-000009';
 
@@ -172,13 +173,18 @@ void main() {
     await tester.pump();
     expect(backend.lookups, hasLength(2)); // PENDING.
     expect(find.textContaining('Waiting for payment'), findsOneWidget);
+    await tester.tap(find.byTooltip('Cancel payment'));
+    await tester.pump();
+    expect(find.text('Cancel this payment?'), findsOneWidget);
     await tester.pump(const Duration(seconds: 2));
     await tester.pump();
     expect(backend.lookups, [_orderNumber, _orderNumber, _orderNumber]);
 
     expect(find.text('Payment received'), findsOneWidget);
     expect(find.text('Paid ₹1,485'), findsOneWidget);
-    expect(find.text('Cancel payment'), findsNothing);
+    expect(find.byTooltip('Cancel payment'), findsNothing);
+    expect(find.text('Cancel this payment?'), findsNothing);
+    expect(backend.cancels, isEmpty);
 
     await tester.pump(const Duration(milliseconds: 700));
     await tester.pumpAndSettle();
@@ -239,9 +245,26 @@ void main() {
     });
     await _placeOnlineOrder(tester, backend);
 
-    await tester.tap(find.text('Cancel payment'));
+    final cancel = find.byTooltip('Cancel payment');
+    final expiry = find.textContaining('Expires in');
+    expect(find.text('Cancel payment'), findsNothing);
+    expect(tester.getRect(cancel).bottom,
+        lessThanOrEqualTo(tester.getRect(expiry).top));
+    await tester.tap(cancel);
     await tester.pump();
-    expect(find.text('Cancel this payment?'), findsOneWidget);
+    final prompt = find.text('Cancel this payment?');
+    expect(
+        tester
+            .getRect(find.byType(UpiQrImage))
+            .contains(tester.getCenter(prompt)),
+        isTrue);
+    expect(backend.cancels, isEmpty);
+    await tester.tap(find.text('No'));
+    await tester.pump();
+    expect(prompt, findsNothing);
+    expect(backend.cancels, isEmpty);
+    await tester.tap(cancel);
+    await tester.pump();
     await tester.tap(find.text('Yes, cancel'));
     await _settle(tester);
     expect(
@@ -266,7 +289,7 @@ void main() {
       (tester) async {
     final backend = _Backend(cancelStatus: 409);
     await _placeOnlineOrder(tester, backend);
-    await tester.tap(find.text('Cancel payment'));
+    await tester.tap(find.byTooltip('Cancel payment'));
     await tester.pump();
     await tester.tap(find.text('Yes, cancel'));
     await _settle(tester);

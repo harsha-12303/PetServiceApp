@@ -224,9 +224,12 @@ class _UpiPaymentScreenState extends State<UpiPaymentScreen>
       _stopPolling();
       _clock?.cancel();
       _closeFullScreen();
-      setState(() => _phase = _Phase.cancelled);
+      setState(() {
+        _phase = _Phase.cancelled;
+        _confirmingCancel = false;
+      });
     } on Exception catch (error) {
-      if (!mounted) return;
+      if (!mounted || !_waiting) return;
       setState(() => _cancelError = error is AppException
           ? error.message
           : 'Could not cancel the payment. Check your connection and try again.');
@@ -235,10 +238,23 @@ class _UpiPaymentScreenState extends State<UpiPaymentScreen>
     }
   }
 
+  void _dismissCancel() {
+    if (_cancelling) return;
+    setState(() {
+      _confirmingCancel = false;
+      _cancelError = null;
+    });
+  }
+
   // ---- Full screen -------------------------------------------------------
 
   Future<void> _openFullScreen() async {
-    if (!_waiting || _expired || _fullScreenRoute != null) return;
+    if (!_waiting ||
+        _expired ||
+        _confirmingCancel ||
+        _fullScreenRoute != null) {
+      return;
+    }
     final route = MaterialPageRoute<void>(
       fullscreenDialog: true,
       builder: (_) => _FullScreenQr(
@@ -270,7 +286,10 @@ class _UpiPaymentScreenState extends State<UpiPaymentScreen>
         (_waiting && (_expired || _note == _StatusNote.unavailable));
     final orderLabel = widget.orderNumber ?? '—';
     return PopScope(
-      canPop: canLeave,
+      canPop: canLeave && !_confirmingCancel,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _confirmingCancel) _dismissCancel();
+      },
       child: Scaffold(
         backgroundColor: AppColors.background,
         appBar: AppBar(
@@ -371,16 +390,7 @@ class _UpiPaymentScreenState extends State<UpiPaymentScreen>
             child: Center(
               child: SizedBox(
                 width: contentWidth,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _qrCard(qrSize),
-                    if (_waiting) ...[
-                      const SizedBox(height: 8),
-                      _cancelSection(),
-                    ],
-                  ],
-                ),
+                child: _qrCard(qrSize),
               ),
             ),
           );
@@ -451,12 +461,26 @@ class _UpiPaymentScreenState extends State<UpiPaymentScreen>
                       fontWeight: FontWeight.w800)),
             ]),
           ),
-          if (_waiting && left != null) _countdown(left),
+          if (_waiting)
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                IconButton(
+                  tooltip: 'Cancel payment',
+                  icon: const Icon(Icons.close_rounded),
+                  color: _red,
+                  onPressed: widget.orderNumber == null || _confirmingCancel
+                      ? null
+                      : () => setState(() => _confirmingCancel = true),
+                ),
+                if (left != null) _countdown(left),
+              ],
+            ),
         ]),
         const SizedBox(height: 16),
         Center(
           child: GestureDetector(
-            onTap: _openFullScreen,
+            onTap: _confirmingCancel ? null : _openFullScreen,
             child: Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
@@ -483,6 +507,7 @@ class _UpiPaymentScreenState extends State<UpiPaymentScreen>
                       ],
                     ),
                   if (paid) _PaidOverlay(amount: widget.amount),
+                  if (_waiting && _confirmingCancel) _cancelOverlay(),
                 ]),
               ),
             ),
@@ -491,7 +516,7 @@ class _UpiPaymentScreenState extends State<UpiPaymentScreen>
         if (_waiting && !expired)
           Center(
             child: TextButton(
-              onPressed: _openFullScreen,
+              onPressed: _confirmingCancel ? null : _openFullScreen,
               child: const Text('Show full screen'),
             ),
           )
@@ -540,74 +565,65 @@ class _UpiPaymentScreenState extends State<UpiPaymentScreen>
     ]);
   }
 
-  Widget _cancelSection() {
-    final hasOrder = widget.orderNumber != null;
-    if (!_confirmingCancel) {
-      return Center(
-        child: TextButton.icon(
-          onPressed: hasOrder
-              ? () => setState(() {
-                    _confirmingCancel = true;
-                    _cancelError = null;
-                  })
-              : null,
-          style: TextButton.styleFrom(foregroundColor: _red),
-          icon: const Icon(Icons.close, size: 18),
-          label: const Text('Cancel payment'),
+  Widget _cancelOverlay() => ColoredBox(
+        color: Colors.black38,
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(10),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 320),
+              child: Material(
+                color: AppColors.card,
+                borderRadius: BorderRadius.circular(14),
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    const Text('Cancel this payment?',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontWeight: FontWeight.w800)),
+                    const SizedBox(height: 10),
+                    OverflowBar(
+                      alignment: MainAxisAlignment.center,
+                      overflowAlignment: OverflowBarAlignment.center,
+                      spacing: 8,
+                      overflowSpacing: 4,
+                      children: [
+                        OutlinedButton(
+                          onPressed: _cancelling ? null : _dismissCancel,
+                          child: const Text('No'),
+                        ),
+                        FilledButton(
+                          onPressed: _cancelling ? null : _cancelPayment,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: _red,
+                            disabledBackgroundColor:
+                                _red.withValues(alpha: 0.6),
+                            disabledForegroundColor: Colors.white,
+                          ),
+                          child: _cancelling
+                              ? const SizedBox.square(
+                                  dimension: 16,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 2, color: Colors.white),
+                                )
+                              : const Text('Yes, cancel'),
+                        ),
+                      ],
+                    ),
+                    if (_cancelError case final error?)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Text(error,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(color: _red, fontSize: 12)),
+                      ),
+                  ]),
+                ),
+              ),
+            ),
+          ),
         ),
       );
-    }
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: _red.withValues(alpha: 0.06),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: _red.withValues(alpha: 0.25)),
-      ),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        const Text('Cancel this payment?',
-            style: TextStyle(fontWeight: FontWeight.w800)),
-        const SizedBox(height: 10),
-        Row(children: [
-          Expanded(
-            child: FilledButton(
-              onPressed: _cancelling ? null : _cancelPayment,
-              style: FilledButton.styleFrom(
-                backgroundColor: _red,
-                disabledBackgroundColor: _red.withValues(alpha: 0.6),
-                disabledForegroundColor: Colors.white,
-              ),
-              child: _cancelling
-                  ? const SizedBox.square(
-                      dimension: 16,
-                      child: CircularProgressIndicator(
-                          strokeWidth: 2, color: Colors.white),
-                    )
-                  : const Text('Yes, cancel'),
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: OutlinedButton(
-              onPressed: _cancelling
-                  ? null
-                  : () => setState(() {
-                        _confirmingCancel = false;
-                        _cancelError = null;
-                      }),
-              child: const Text('No'),
-            ),
-          ),
-        ]),
-        if (_cancelError case final error?)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Text(error,
-                style: const TextStyle(color: _red, fontSize: 12)),
-          ),
-      ]),
-    );
-  }
 }
 
 String _clockText(int seconds) {
