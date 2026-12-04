@@ -180,6 +180,8 @@ class DashboardPanel extends StatelessWidget {
       this.tip,
       this.onOpen});
 
+  static const contentPadding = EdgeInsets.all(18);
+
   final Widget child;
   final String? title;
   final IconData icon;
@@ -198,7 +200,7 @@ class DashboardPanel extends StatelessWidget {
           ],
         ),
         child: Padding(
-          padding: const EdgeInsets.all(18),
+          padding: contentPadding,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
