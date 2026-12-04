@@ -413,7 +413,8 @@ void main() {
     expect(find.text('Store Dashboard'), findsOneWidget);
     expect(find.text('Store A'), findsOneWidget);
     expect(summaryReads, 1);
-    await tester.tap(find.text('View all ›'));
+    // KPI stat tiles open their "view all" list when the tile is tapped.
+    await tester.tap(find.text('SALES'));
     await tester.pumpAndSettle();
     expect(find.text('ORDER-52'), findsOneWidget);
     await tester.pageBack();

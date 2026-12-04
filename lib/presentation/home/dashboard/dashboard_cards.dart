@@ -95,77 +95,157 @@ IconData dashboardIcon(String? name) => switch (name?.toLowerCase()) {
       _ => Icons.bar_chart,
     };
 
-/// Dashboard colours: the brand blue and its tints only. Red/orange appear
-/// solely for blueprint alerts and status chips that carry meaning.
+/// Dashboard look: light grey page, white panels with hairline borders,
+/// and stat tiles that each carry one soft accent colour.
 abstract final class DashboardTones {
   static const blue = AppColors.primary;
-  static const blueMid = Color(0xFF5B7DB8);
-  static const blueLight = Color(0xFF94ACD6);
-  static const blueDeep = AppColors.primaryDark;
-  static const bluePale = Color(0xFFC4D2E9);
-  static const line = Color(0xFFE3E9F3);
+  static const violet = Color(0xFF7C3AED);
+  static const sky = Color(0xFF0284C7);
+  static const emerald = Color(0xFF059669);
+  static const amber = Color(0xFFD97706);
+  static const rose = Color(0xFFE11D48);
 
-  /// Chart series colours, darkest to lightest.
-  static const palette = [blue, blueMid, blueLight, blueDeep, bluePale];
+  static const page = Color(0xFFF5F6F8);
+  static const line = Color(0xFFE5E7EB);
+  static const divider = Color(0xFFEFF1F4);
+  static const heading = Color(0xFF111827);
+  static const muted = Color(0xFF6B7280);
+
+  /// Stat tile / chart series accents, in display order.
+  static const palette = [blue, violet, sky, emerald, amber, rose];
 }
 
-/// Every widget uses the brand blue; kept as a function so call sites stay
-/// stable if per-widget accents are ever wanted again.
-Color dashboardAccent(String? iconName, String seed) => AppColors.primary;
+/// Accent for the [index]th tile of a group, so neighbouring tiles differ.
+Color dashboardAccent(int index) =>
+    DashboardTones.palette[index % DashboardTones.palette.length];
 
 class DashboardIconBadge extends StatelessWidget {
   const DashboardIconBadge(
-      {super.key, required this.icon, required this.color, this.filled = true});
+      {super.key, required this.icon, required this.color, this.size = 44});
   final IconData icon;
   final Color color;
-  final bool filled;
+  final double size;
 
   @override
   Widget build(BuildContext context) => Container(
-        width: 32,
-        height: 32,
+        width: size,
+        height: size,
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(9),
-          color: color.withValues(alpha: filled ? .10 : .07),
+          borderRadius: BorderRadius.circular(size >= 40 ? 8 : 6),
+          color: color.withValues(alpha: .10),
         ),
-        child: Icon(icon, size: 17, color: color),
+        child: Icon(icon, size: size * .48, color: color),
       );
 }
 
-/// Quiet empty state used by tables and charts.
+/// Centered grey message for empty tables and charts.
 class DashboardEmpty extends StatelessWidget {
   const DashboardEmpty(this.message, {super.key});
   final String message;
 
   @override
-  Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-        decoration: BoxDecoration(
-          color: AppColors.primarySoft,
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Row(children: [
-          Icon(Icons.inbox_outlined,
-              size: 18, color: AppColors.primary.withValues(alpha: .5)),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(message,
-                style: Theme.of(context)
-                    .textTheme
-                    .bodyMedium
-                    ?.copyWith(color: AppColors.textMuted)),
-          ),
-        ]),
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 8),
+        child: Text(message,
+            textAlign: TextAlign.center,
+            style: Theme.of(context)
+                .textTheme
+                .bodyMedium
+                ?.copyWith(color: DashboardTones.muted)),
       );
 }
 
+Widget _infoTip(String message) => Tooltip(
+    message: message,
+    triggerMode: TooltipTriggerMode.tap,
+    child: Padding(
+        padding: const EdgeInsets.all(4),
+        child: Icon(Icons.info_outline,
+            size: 16, color: DashboardTones.muted.withValues(alpha: .6))));
+
 IconData _widgetIcon(DashboardWidget spec) => switch (spec.type) {
-      'datatable' => Icons.table_rows_outlined,
-      'chart' => Icons.insights_rounded,
-      'quickactions' => Icons.bolt_rounded,
+      'datatable' => Icons.receipt_long_outlined,
+      'chart' => Icons.insights_outlined,
+      'quickactions' => Icons.bolt_outlined,
       _ => dashboardIcon(spec.text('iconName')),
     };
 
+/// White panel with an icon + title header and an optional "View all" link.
+class DashboardPanel extends StatelessWidget {
+  const DashboardPanel(
+      {super.key,
+      required this.child,
+      this.title,
+      this.icon = Icons.grid_view_rounded,
+      this.tip,
+      this.onOpen});
+
+  final Widget child;
+  final String? title;
+  final IconData icon;
+  final String? tip;
+  final VoidCallback? onOpen;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: DashboardTones.line),
+          boxShadow: const [
+            BoxShadow(
+                color: Color(0x0D000000), blurRadius: 3, offset: Offset(0, 1)),
+          ],
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (title case final title?) ...[
+                Row(children: [
+                  DashboardIconBadge(
+                      icon: icon, color: AppColors.primary, size: 30),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontSize: 16.5,
+                            fontWeight: FontWeight.w600,
+                            color: DashboardTones.heading)),
+                  ),
+                  if (tip case final message?) _infoTip(message),
+                  if (onOpen != null)
+                    TextButton(
+                      onPressed: onOpen,
+                      style: TextButton.styleFrom(
+                        foregroundColor: AppColors.primary,
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        textStyle: const TextStyle(
+                            fontSize: 13.5, fontWeight: FontWeight.w500),
+                      ),
+                      child:
+                          const Row(mainAxisSize: MainAxisSize.min, children: [
+                        Text('View all'),
+                        SizedBox(width: 4),
+                        Icon(Icons.arrow_forward, size: 15),
+                      ]),
+                    ),
+                ]),
+                const SizedBox(height: 16),
+              ],
+              child,
+            ],
+          ),
+        ),
+      );
+}
+
+/// A KPI renders as a stat tile (icon box, uppercase label, coloured value);
+/// every other widget renders inside a [DashboardPanel].
 class DashboardCard extends StatelessWidget {
   const DashboardCard(
       {super.key,
@@ -174,91 +254,89 @@ class DashboardCard extends StatelessWidget {
       this.tip,
       this.onOpen,
       this.tint,
+      this.accent,
       this.badge});
 
   final DashboardWidget spec;
   final Widget child;
   final String? tip;
   final VoidCallback? onOpen;
+
+  /// Alert colour, when the blueprint's alertWhen matches.
   final Color? tint;
 
-  /// Shown at the bottom-left of KPI cards (e.g. "Needs attention").
+  /// The tile's own accent colour.
+  final Color? accent;
+
+  /// Shown under a KPI value (e.g. "Needs attention").
   final Widget? badge;
 
   @override
   Widget build(BuildContext context) {
-    final isKpi = spec.type == 'kpi';
-    final theme = Theme.of(context);
-    final accent = tint ?? AppColors.primary;
-    final radius = BorderRadius.circular(14);
+    if (spec.type != 'kpi') {
+      return DashboardPanel(
+          title: spec.title,
+          icon: _widgetIcon(spec),
+          tip: tip,
+          onOpen: onOpen,
+          child: child);
+    }
+    final color = tint ?? accent ?? AppColors.primary;
+    final badgeIcon = DashboardIconBadge(
+        icon: dashboardIcon(spec.text('iconName')), color: color);
+    final info = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(spec.title.toUpperCase(),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w500,
+                letterSpacing: .3,
+                color: DashboardTones.muted)),
+        const SizedBox(height: 2),
+        child,
+        if (badge case final badge?)
+          Padding(padding: const EdgeInsets.only(top: 4), child: badge),
+      ],
+    );
+    final infoTip = tip == null ? null : _infoTip(tip!);
     return Material(
-      color: tint?.withValues(alpha: .04) ?? AppColors.surface,
+      color: AppColors.surface,
       shape: RoundedRectangleBorder(
-        borderRadius: radius,
+        borderRadius: BorderRadius.circular(8),
         side: BorderSide(
-            color: tint?.withValues(alpha: .35) ?? DashboardTones.line),
+            color: tint?.withValues(alpha: .5) ?? DashboardTones.line),
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: isKpi ? onOpen : null,
+        onTap: onOpen,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 14, 14, 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(children: [
-                DashboardIconBadge(
-                    icon: _widgetIcon(spec), color: accent, filled: isKpi),
-                const SizedBox(width: 10),
-                Expanded(
-                    child: Text(spec.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                            color: isKpi ? AppColors.textMuted : AppColors.text,
-                            fontWeight:
-                                isKpi ? FontWeight.w500 : FontWeight.w700))),
-                if (tip case final message?)
-                  Tooltip(
-                      message: message,
-                      triggerMode: TooltipTriggerMode.tap,
-                      child: Padding(
-                          padding: const EdgeInsets.all(5),
-                          child: Icon(Icons.info_outline,
-                              size: 16,
-                              color:
-                                  AppColors.textMuted.withValues(alpha: .45)))),
-                if (!isKpi && onOpen != null)
-                  TextButton(
-                      onPressed: onOpen,
-                      style: TextButton.styleFrom(
-                        foregroundColor: AppColors.primary,
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        textStyle: const TextStyle(
-                            fontWeight: FontWeight.w600, fontSize: 13),
-                      ),
-                      child: const Text('View all ›')),
-              ]),
-              SizedBox(height: isKpi ? 10 : 12),
-              child,
-              if (isKpi)
-                SizedBox(
-                  height: 24,
-                  child: Row(children: [
-                    Expanded(
-                        child: Align(
-                            alignment: Alignment.centerLeft,
-                            child: badge ?? const SizedBox.shrink())),
-                    if (onOpen != null)
-                      Text('View all ›',
-                          style: TextStyle(
-                              color: accent,
-                              fontWeight: FontWeight.w600,
-                              fontSize: 12.5)),
+          padding: const EdgeInsets.fromLTRB(16, 16, 8, 16),
+          // Narrow tiles (two per row on phones) stack the icon above the
+          // text; wider tiles put it beside, as in the reference layout.
+          child: LayoutBuilder(
+            builder: (context, constraints) => constraints.maxWidth < 200
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                        Row(children: [
+                          badgeIcon,
+                          const Spacer(),
+                          if (infoTip != null) infoTip,
+                        ]),
+                        const SizedBox(height: 10),
+                        info,
+                      ])
+                : Row(children: [
+                    badgeIcon,
+                    const SizedBox(width: 14),
+                    Expanded(child: info),
+                    if (infoTip != null) infoTip,
                   ]),
-                ),
-            ],
           ),
         ),
       ),
@@ -273,13 +351,15 @@ class DashboardKpi extends StatelessWidget {
       this.value,
       this.tip,
       this.error,
-      this.onOpen});
+      this.onOpen,
+      this.accent});
 
   final DashboardWidget spec;
   final Object? value;
   final String? tip;
   final String? error;
   final VoidCallback? onOpen;
+  final Color? accent;
 
   @override
   Widget build(BuildContext context) {
@@ -303,40 +383,37 @@ class DashboardKpi extends StatelessWidget {
         : '${DateFormat('d MMM yyyy, h:mm a', 'en_IN').format(_ist(date))} IST';
     final amount = Text(
         dashboardFormat(value, format, currency: spec.text('currency')),
-        style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+            fontSize: 24,
+            height: 1.25,
             fontWeight: FontWeight.w700,
-            color: AppColors.text,
-            letterSpacing: -.3));
+            color: color ?? accent ?? AppColors.primary));
     return DashboardCard(
       spec: spec,
       tip: tip,
       tint: color,
+      accent: accent,
       onOpen: onOpen,
       badge: label == null
           ? null
-          : Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(
-                color: color!.withValues(alpha: .12),
-                borderRadius: BorderRadius.circular(20),
-              ),
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                Icon(icon, size: 14, color: color),
-                const SizedBox(width: 4),
-                Text(label,
+          : Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(icon, size: 14, color: color),
+              const SizedBox(width: 4),
+              Flexible(
+                child: Text(label,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                         color: color,
                         fontSize: 12,
-                        fontWeight: FontWeight.w700)),
-              ]),
-            ),
-      child: Align(
-        alignment: Alignment.centerLeft,
-        child: switch (error ?? fullDate) {
-          final message? => Tooltip(message: message, child: amount),
-          null => amount,
-        },
-      ),
+                        fontWeight: FontWeight.w600)),
+              ),
+            ]),
+      child: switch (error ?? fullDate) {
+        final message? => Tooltip(message: message, child: amount),
+        null => amount,
+      },
     );
   }
 }
