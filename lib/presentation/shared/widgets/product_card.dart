@@ -276,6 +276,7 @@ class CatalogProductCard extends StatelessWidget {
     this.overridePrices = false,
     this.priceValue,
     this.mrpValue,
+    this.compact = false,
   });
 
   final Product product;
@@ -294,11 +295,19 @@ class CatalogProductCard extends StatelessWidget {
   final bool overridePrices;
   final num? priceValue;
   final num? mrpValue;
+  final bool compact;
 
-  /// Fixed height of everything below the image, for a card [width] wide;
-  /// grids add the image height to this.
-  static double textHeight(double width, {bool withMeta = false}) =>
-      18 + 12 + (width < 200 ? 40 : 60) + (withMeta ? 38 : 0) + 6 + 42 + 44;
+  /// Space reserved for padding and content below the image at [width].
+  static double textHeight(double width,
+          {bool withMeta = false,
+          bool withSizeOrPrice = true,
+          bool compact = false}) =>
+      18 +
+      (compact ? 8 : 12) +
+      (width < 200 ? 40 : 60) +
+      (withMeta ? 38 : 0) +
+      (withSizeOrPrice ? 48 : 4) +
+      44;
 
   @override
   Widget build(BuildContext context) {
@@ -306,6 +315,8 @@ class CatalogProductCard extends StatelessWidget {
     final price = overridePrices ? priceValue : _asNum(product.price);
     final mrp = overridePrices ? mrpValue : _asNum(product.mrp);
     final rawPrice = overridePrices ? priceValue : product.price;
+    final size = sizeLabel ?? product.unitLabel;
+    final showSizeOrPrice = !compact || size.isNotEmpty || rawPrice != null;
     final off = price != null && mrp != null && mrp > 0 && price < mrp
         ? ((mrp - price) * 100 / mrp).round()
         : null;
@@ -351,9 +362,9 @@ class CatalogProductCard extends StatelessWidget {
                       ],
                     ),
                   ),
-                  const SizedBox(height: 12),
+                  SizedBox(height: compact ? 8 : 12),
                   SizedBox(
-                    height: narrow ? 40 : 60,
+                    height: compact ? null : (narrow ? 40 : 60),
                     child: Text(
                       title ?? product.cardTitle,
                       maxLines: narrow ? 2 : 3,
@@ -370,7 +381,7 @@ class CatalogProductCard extends StatelessWidget {
                     Padding(
                       padding: const EdgeInsets.only(top: 4),
                       child: SizedBox(
-                        height: 34,
+                        height: compact ? null : 34,
                         child: Text(
                           meta!,
                           maxLines: 2,
@@ -383,54 +394,55 @@ class CatalogProductCard extends StatelessWidget {
                         ),
                       ),
                     ),
-                  const SizedBox(height: 6),
-                  SizedBox(
-                    height: 42,
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        Expanded(
-                          child: Text(
-                            sizeLabel ?? product.unitLabel,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: Color(0xFF3A3F4B),
-                              fontSize: 14,
+                  SizedBox(height: showSizeOrPrice ? 6 : 4),
+                  if (showSizeOrPrice)
+                    SizedBox(
+                      height: 42,
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Expanded(
+                            child: Text(
+                              size,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Color(0xFF3A3F4B),
+                                fontSize: 14,
+                              ),
                             ),
                           ),
-                        ),
-                        Column(
-                          mainAxisSize: MainAxisSize.min,
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            if (off != null)
-                              Text(
-                                '₹${formatRupees(mrp!)}',
-                                style: const TextStyle(
-                                  color: Color(0xFF9AA0AA),
-                                  fontSize: 11.5,
-                                  decoration: TextDecoration.lineThrough,
-                                  decorationColor: Color(0xFF9AA0AA),
+                          Column(
+                            mainAxisSize: MainAxisSize.min,
+                            mainAxisAlignment: MainAxisAlignment.end,
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              if (off != null)
+                                Text(
+                                  '₹${formatRupees(mrp!)}',
+                                  style: const TextStyle(
+                                    color: Color(0xFF9AA0AA),
+                                    fontSize: 11.5,
+                                    decoration: TextDecoration.lineThrough,
+                                    decorationColor: Color(0xFF9AA0AA),
+                                  ),
                                 ),
-                              ),
-                            if (rawPrice != null)
-                              Text(
-                                price == null
-                                    ? '₹$rawPrice'
-                                    : '₹${formatRupees(price)}',
-                                style: TextStyle(
-                                  color: const Color(0xFF1F2430),
-                                  fontSize: narrow ? 15.5 : 17,
-                                  fontWeight: FontWeight.w700,
+                              if (rawPrice != null)
+                                Text(
+                                  price == null
+                                      ? '₹$rawPrice'
+                                      : '₹${formatRupees(price)}',
+                                  style: TextStyle(
+                                    color: const Color(0xFF1F2430),
+                                    fontSize: narrow ? 15.5 : 17,
+                                    fontWeight: FontWeight.w700,
+                                  ),
                                 ),
-                              ),
-                          ],
-                        ),
-                      ],
+                            ],
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
                   SizedBox(
                     height: 44,
                     child: Row(children: [

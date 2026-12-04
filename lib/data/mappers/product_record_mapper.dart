@@ -13,6 +13,9 @@ String? upcIn(Map? map) {
   return null;
 }
 
+bool isDefaultProductVariant(Map variant) =>
+    variant['isDefault']?.toString().toLowerCase() == 'true';
+
 /// The record's own UPC, else its default variant's, else its first variant's.
 String? upcOfRecord(Map record) {
   final own = upcIn(record);
@@ -20,9 +23,7 @@ String? upcOfRecord(Map record) {
   final variants = record['variants'];
   if (variants is! List) return null;
   final maps = variants.whereType<Map>().toList(growable: false);
-  final preferred = maps.where((v) =>
-      v['isDefault'] == true ||
-      v['isDefault']?.toString().toLowerCase() == 'true');
+  final preferred = maps.where(isDefaultProductVariant);
   for (final v in [...preferred, ...maps]) {
     final upc = upcIn(v);
     if (upc != null) return upc;
@@ -58,8 +59,7 @@ Product productFromRecord(Map record, {List<String>? imageUrls}) {
             price: v['finalPrice'] ?? v['price'],
             mrp: v['mrpPrice'] ?? v['mrp'],
             images: ProductImagePaths.fromRecord(v),
-            isDefault: v['isDefault'] == true ||
-                v['isDefault']?.toString().toLowerCase() == 'true',
+            isDefault: isDefaultProductVariant(v),
           ),
     ],
   );

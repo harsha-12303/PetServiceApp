@@ -17,12 +17,14 @@ class BlueprintProductCard extends StatelessWidget {
     required this.columns,
     this.onTap,
     this.actions,
+    this.compact = false,
   });
 
   final AdminProduct item;
   final List<AdminModuleColumn> columns;
   final VoidCallback? onTap;
   final Widget? actions;
+  final bool compact;
 
   static const titleField = 'productName';
   static const priceField = 'finalPrice';
@@ -37,12 +39,26 @@ class BlueprintProductCard extends StatelessWidget {
     unitField,
   };
 
+  static double textHeight(double width, List<AdminModuleColumn> columns,
+          {required bool compact}) =>
+      CatalogProductCard.textHeight(
+        width,
+        compact: compact,
+        withMeta: !compact ||
+            columns.any((c) => !c.isImage && !_placed.contains(c.field)),
+        withSizeOrPrice: !compact ||
+            columns.any((c) =>
+                c.field == sizeField ||
+                c.field == unitField ||
+                c.field == priceField),
+      );
+
   @override
   Widget build(BuildContext context) {
     final record = item.record;
     final shown = {for (final c in columns) c.field};
-    String? text(String field) =>
-        shown.contains(field) ? _text(record[field]) : null;
+    String? text(String field, [String? fallback]) =>
+        shown.contains(field) ? _text(record[field]) ?? fallback : null;
 
     final title = text(titleField) ??
         columns
@@ -51,9 +67,14 @@ class BlueprintProductCard extends StatelessWidget {
             .nonNulls
             .firstOrNull ??
         '';
-    final price = shown.contains(priceField) ? _num(record[priceField]) : null;
-    final mrp = shown.contains(mrpField) ? _num(record[mrpField]) : null;
-    final size = _size(text(sizeField), text(unitField));
+    final price = shown.contains(priceField)
+        ? _num(record[priceField] ?? item.product.price)
+        : null;
+    final mrp = shown.contains(mrpField)
+        ? _num(record[mrpField] ?? item.product.mrp)
+        : null;
+    final size = _size(text(sizeField, item.product.unitSize),
+        text(unitField, item.product.unitType));
 
     final meta = <String>[];
     final stats = <String>[];
@@ -74,11 +95,12 @@ class BlueprintProductCard extends StatelessWidget {
     final hasImage = columns.any((c) => c.isImage);
     return CatalogProductCard(
       product: item.product,
+      compact: compact,
       imageBytes: item.imageBytes,
       showImage: hasImage,
       title: title,
       meta: meta.isEmpty ? null : meta.join(' · '),
-      sizeLabel: size,
+      sizeLabel: size ?? '',
       overridePrices: true,
       priceValue: price,
       mrpValue: mrp,

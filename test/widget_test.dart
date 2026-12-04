@@ -938,7 +938,8 @@ void main() {
     await tester.pageBack();
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Ocean Fish'));
+    final productCard = find.byType(BlueprintProductCard);
+    await tester.tapAt(tester.getTopLeft(productCard) + const Offset(6, 6));
     await tester.pumpAndSettle();
     expect(find.text('Edit Product'), findsOneWidget);
     expect(find.text('Ocean Fish from API'), findsOneWidget);
@@ -1769,6 +1770,174 @@ void main() {
     ]);
   });
 
+  for (final hasImageColumn in [true, false]) {
+    testWidgets(
+        'Data-table card uses default variant image '
+        '(configured image column: $hasImageColumn)', (tester) async {
+      const item = MenuItem(
+        code: 'storeProducts',
+        name: 'Store Products',
+        dataTableBlueprintUrl: '/store-products-table',
+      );
+      const defaultImage =
+          'https://storage.googleapis.com/petcare/default.webp';
+      const existingImage =
+          'https://storage.googleapis.com/petcare/existing.webp';
+      final client = MockClient((request) async {
+        final Object payload = switch (request.url.path) {
+          '/store-products-table' => {
+              'dataApi': '/store-product-records',
+              'defaultDisplayMode': 'table',
+              'dataGrid': [
+                {'field': 'productName', 'displayName': 'Product'},
+                if (hasImageColumn)
+                  {'field': 'mainImage', 'displayName': 'Image'},
+              ],
+            },
+          '/store-product-records' => [
+              {
+                'productName': '100 Vegetarian Veg',
+                if (hasImageColumn) 'mainImage': existingImage,
+                'variants': [
+                  {
+                    'isDefault': false,
+                    'mainImage':
+                        'https://storage.googleapis.com/petcare/other.webp',
+                  },
+                  {
+                    'isDefault': true,
+                    'mainImage': defaultImage,
+                    'subImages': [
+                      'https://storage.googleapis.com/petcare/side.webp'
+                    ],
+                  },
+                ],
+              },
+              {'productName': 'Kibble', 'mainImage': existingImage},
+            ],
+          _ => throw StateError('Unexpected backend request: ${request.url}'),
+        };
+        return http.Response(jsonEncode(payload), 200);
+      });
+      final repository =
+          AdminModuleRepositoryImpl((_) async => [], client: client);
+      await tester.pumpWidget(MaterialApp(
+        home: AdminModuleScreen(
+          item: item,
+          load: () => repository.load('token', item),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final images = tester.widgetList<Image>(find.byType(Image)).map((image) {
+        final provider = image.image as ResizeImage;
+        return (provider.imageProvider as NetworkImage).url;
+      });
+      expect(images, [defaultImage, existingImage]);
+    });
+  }
+
+  testWidgets('Products without price or cart columns use tappable grid cards',
+      (tester) async {
+    const item = MenuItem(
+      code: 'adminProducts',
+      name: 'Products',
+      dataTableBlueprintUrl: '/admin-products-table',
+    );
+    final requests = <String>[];
+    final client = MockClient((request) async {
+      final route = '${request.method} ${request.url.path}';
+      requests.add(route);
+      final Object body = switch (route) {
+        'GET /admin-products-table' => {
+            'dataApi': '/admin-products',
+            'dataGrid': [
+              {'field': 'mainImage', 'displayName': 'Image'},
+              {'field': 'productName', 'displayName': 'Product Name'},
+              {'field': 'brandName', 'displayName': 'Brand'},
+            ],
+            'rowLevelActions': [
+              {
+                'action': 'view',
+                'dataApi': '/admin-products/{sku}',
+                'display': false,
+              },
+              {'action': 'delete', 'dataApi': '/admin-products/{sku}'},
+            ],
+          },
+        'GET /admin-products' => [
+            {'productName': 'First Product', 'sku': '1'},
+            {
+              'productName': 'Second Product',
+              'sku': '2',
+              'brandName': 'Pet Brand',
+              'variants': [
+                {
+                  'isDefault': true,
+                  'mainImage':
+                      'https://storage.googleapis.com/petcare/second.webp',
+                },
+              ],
+            },
+          ],
+        'GET /admin-products/2' => {'productName': 'Selected Product Details'},
+        _ => throw StateError('Unexpected request: $route'),
+      };
+      return http.Response(jsonEncode(body), 200);
+    });
+    final repository =
+        AdminModuleRepositoryImpl((_) async => [], client: client);
+    addTearDown(tester.view.reset);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 800);
+    await tester.pumpWidget(MaterialApp(
+      home: AdminModuleScreen(
+        item: item,
+        load: () => repository.load('token', item),
+        loadRecordDetails: (config, record, action) => repository
+            .loadRecordDetails('token', config, record, rowAction: action),
+        runRowAction: (config, record, action) async {},
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    final grid = tester.widget<GridView>(find.byType(GridView));
+    expect(
+        (grid.gridDelegate as SliverGridDelegateWithFixedCrossAxisCount)
+            .crossAxisCount,
+        5);
+    expect(find.text('Add +'), findsNothing);
+    final secondCard = find.ancestor(
+      of: find.text('Second Product'),
+      matching: find.byType(BlueprintProductCard),
+    );
+    final delete =
+        find.descendant(of: secondCard, matching: find.byTooltip('Delete'));
+    void expectCompactSpacing() {
+      final title = tester.getRect(find.text('Second Product'));
+      final details = tester.getRect(find.text('Pet Brand'));
+      final action = tester.getRect(delete);
+      expect(details.top - title.bottom, inInclusiveRange(0, 8));
+      expect(action.top - details.bottom, inInclusiveRange(0, 10));
+    }
+
+    expectCompactSpacing();
+    tester.view.physicalSize = const Size(360, 800);
+    await tester.pumpAndSettle();
+    expectCompactSpacing();
+    await tester.tap(delete);
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(requests, isNot(contains('GET /admin-products/2')));
+    await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+    await tester.pumpAndSettle();
+
+    await tester.tapAt(tester.getTopLeft(secondCard) + const Offset(8, 8));
+    await tester.pumpAndSettle();
+    expect(requests.last, 'GET /admin-products/2');
+    expect(find.text('Selected Product Details'), findsOneWidget);
+  });
+
   testWidgets(
       'Product Management uses shared product cards and default variant data',
       (tester) async {
@@ -1789,6 +1958,7 @@ void main() {
       final Object payload = switch (request.url.path) {
         '/products/api/blueprint/productsDataTable' => {
             'dataApi': '/product-records',
+            'defaultDisplayMode': 'table',
             'dataGrid': [
               {
                 'field': 'mainImage',
@@ -1797,6 +1967,10 @@ void main() {
                 'mobileDisplay': true,
               },
               {'field': 'productName', 'displayName': 'Product'},
+              {'field': 'brandName', 'displayName': 'Brand'},
+              {'field': 'unitSize', 'displayName': 'Size'},
+              {'field': 'unitType', 'displayName': 'Unit'},
+              {'field': 'finalPrice', 'displayName': 'Price'},
             ],
           },
         '/product-records' => {
@@ -1807,6 +1981,7 @@ void main() {
               },
               {
                 'productName': 'Treats',
+                'mainImage': 'https://storage.googleapis.com/petcare/root.webp',
                 'brandName': 'Pet Brand',
                 'flavour': 'Chicken',
                 'lifeStage': 'Adult',
@@ -1858,8 +2033,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(GridView), findsOneWidget);
-    expect(
-        find.text('Pet Brand Treats Chicken Adult Cat Jerky'), findsOneWidget);
+    expect(find.text('Treats'), findsOneWidget);
+    expect(find.text('Pet Brand'), findsOneWidget);
     expect(find.text('100g'), findsOneWidget);
     expect(find.text('\u20B999'), findsOneWidget);
     expect(find.text('500g'), findsNothing);
@@ -1888,15 +2063,14 @@ void main() {
         4);
     expect(find.byType(CatalogProductCard), findsWidgets);
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    // Phones keep the original two-column cards.
+    // Phones share the same card style in two columns.
     await tester.binding.setSurfaceSize(const Size(360, 800));
     await tester.pumpAndSettle();
     expect(
         (delegate() as SliverGridDelegateWithFixedCrossAxisCount)
             .crossAxisCount,
         2);
-    expect(find.byType(CatalogProductCard), findsNothing);
-    expect(find.byType(ProductCard), findsWidgets);
+    expect(find.byType(CatalogProductCard), findsWidgets);
     await tester.binding.setSurfaceSize(const Size(1100, 800));
     await tester.pumpAndSettle();
     expect(

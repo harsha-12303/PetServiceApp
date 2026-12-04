@@ -171,10 +171,12 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
                 isImage: ProductImagePaths.isImageField(field),
               ),
           ];
-    if (isProductManagement &&
-        !columns.any((column) => column.isImage) &&
+    if (!columns.any((column) => column.isImage) &&
         !(grid is List && grid.whereType<Map>().any(_isImageColumn)) &&
         records.any((row) {
+          if (!isProductManagement) {
+            return _defaultVariantImage(row, externalOnly: false) != null;
+          }
           final blueprintRow = blueprintImagesById[_recordId(row)];
           return _productImageSource(row, 'mainImage') != null ||
               (blueprintRow != null &&
@@ -188,9 +190,18 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
             isImage: true,
           ));
     }
-    for (final column in columns.where((column) => column.isImage)) {
+    final imageColumns = columns.where((column) => column.isImage);
+    final cardImageColumn = imageColumns.firstOrNull;
+    for (final column in imageColumns) {
       for (final record in records) {
         final field = column.field;
+        final defaultImage = column == cardImageColumn
+            ? _defaultVariantImage(record, externalOnly: isProductManagement)
+            : null;
+        if (defaultImage != null) {
+          record[field] = defaultImage;
+          continue;
+        }
         if (!isProductManagement) {
           record[field] =
               ProductImagePaths.fromValue(_fieldValue(record, field));
@@ -230,12 +241,13 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
   }
 
   /// A product catalogue (shown as product cards) rather than another list
-  /// that happens to name products (e.g. stock levels): it has cart actions,
-  /// or both an image and a price column.
+  /// that happens to name products (e.g. stock levels).
   static bool _looksLikeCatalog(
     AdminModuleConfiguration config,
     List<AdminModuleColumn> columns,
   ) {
+    final isProducts = [config.item.name, config.item.code]
+        .any((value) => value.trim().toLowerCase() == 'products');
     bool mentionsCart(Map action) => ['action', 'displayName', 'iconName']
         .any((key) => '${action[key] ?? ''}'.toLowerCase().contains('cart'));
     final hasCart = config.actions.any(mentionsCart) ||
@@ -247,7 +259,7 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
           'mrpPrice',
           'sellingPrice'
         }.contains(column.field));
-    return hasCart || (hasImage && hasPrice);
+    return isProducts || hasCart || (hasImage && hasPrice);
   }
 
   AdminProduct _adminProduct(
@@ -323,24 +335,41 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
           .whereType<Uint8List>()
           .firstOrNull;
 
-  Object? _productImageSource(Map record, String field) {
+  Object? _defaultVariantImage(Map record, {required bool externalOnly}) {
+    final variant =
+        _orderedVariants(record).where(isDefaultProductVariant).firstOrNull;
+    final value = variant?['mainImage'];
+    final bytes = _inlineImage(value);
+    if (bytes != null) return bytes;
+    final paths = ProductImagePaths.fromValue(value);
+    if (externalOnly) return _externalProductImageUrl(paths);
+    return paths.isEmpty ? null : paths;
+  }
+
+  String? _externalProductImageUrl(Iterable<String> paths) {
     final backendHost = Uri.parse(ApiConfig.baseUrl).host;
+    for (final path in paths) {
+      final uri = Uri.tryParse(path);
+      if (uri != null &&
+          (uri.scheme == 'https' || uri.scheme == 'http') &&
+          uri.host.isNotEmpty &&
+          uri.host != backendHost &&
+          uri.userInfo.isEmpty) {
+        return path;
+      }
+    }
+    return null;
+  }
+
+  Object? _productImageSource(Map record, String field) {
     final sources = [record, ..._orderedVariants(record)];
     for (final source in sources) {
       final paths = {
         ...ProductImagePaths.fromValue(_fieldValue(source, field)),
         ...ProductImagePaths.fromRecord(source),
       };
-      for (final path in paths) {
-        final uri = Uri.tryParse(path);
-        if (uri != null &&
-            (uri.scheme == 'https' || uri.scheme == 'http') &&
-            uri.host.isNotEmpty &&
-            uri.host != backendHost &&
-            uri.userInfo.isEmpty) {
-          return path;
-        }
-      }
+      final url = _externalProductImageUrl(paths);
+      if (url != null) return url;
     }
     return sources
         .map((source) => _productImage(source, field))
@@ -353,9 +382,9 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
     final variants =
         rawVariants is List ? rawVariants.whereType<Map>() : const <Map>[];
     yield* variants.where((variant) =>
-        variant['isDefault'] == true && variant['isActive'] != false);
+        isDefaultProductVariant(variant) && variant['isActive'] != false);
     yield* variants.where((variant) =>
-        variant['isDefault'] != true && variant['isActive'] != false);
+        !isDefaultProductVariant(variant) && variant['isActive'] != false);
     yield* variants.where((variant) => variant['isActive'] == false);
   }
 

@@ -385,16 +385,10 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
       return _pullable(Center(
           child: Text(_isOffers ? 'Nothing here yet.' : 'No records found.')));
     }
+    final products = data.products ?? data.catalogProducts;
+    if (products != null) return _blueprintProductGrid(data, products);
     if (data.configuration?.usesTableLayout == true) {
       final config = data.configuration!;
-      final products = {
-        for (final item
-            in data.catalogProducts ?? data.products ?? const <AdminProduct>[])
-          item.record: item,
-      };
-      final openProduct = products.isEmpty || _runningAction
-          ? null
-          : _tableProductOpener(config);
       return LayoutBuilder(builder: (context, constraints) {
         final columns = data.columns
             .where(
@@ -409,74 +403,12 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
           records: data.records,
           cell: _cell,
           textOf: (record, column) => _displayValue(record, column.field),
-          actions: (record) =>
-              _recordActions(config, record, products[record]?.product),
+          actions: (record) => _recordActions(config, record),
           hasCreateButton: _canCreate && config.createAction != null,
-          onOpen: openProduct == null
-              ? null
-              : (record) {
-                  final item = products[record];
-                  if (item != null) openProduct(item);
-                },
         );
       });
     }
-    final products = data.products;
-    if (products != null) {
-      // Same breakpoint as ProductGrid: tablets and larger get the catalogue
-      // cards, phones keep the original ones.
-      return LayoutBuilder(
-        builder: (context, constraints) => constraints.maxWidth >= 600
-            ? _catalogGrid(data, products)
-            : _phoneProductGrid(data, products),
-      );
-    }
-    final catalogProducts = data.catalogProducts;
-    if (catalogProducts != null) {
-      // Product records outside Product Management: cards built from the
-      // blueprint's dataGrid, on phones and tablets.
-      return _blueprintProductGrid(data, catalogProducts);
-    }
     return _nonProductRecords(data);
-  }
-
-  Widget _phoneProductGrid(AdminModuleData data, List<AdminProduct> products) {
-    return ProductGrid(
-      bottomPadding: _canCreate ? 96 : null,
-      itemCount: products.length,
-      itemBuilder: (context, index) {
-        final item = products[index];
-        final config = data.configuration;
-        final edit = config?.rowActions
-            .where((action) =>
-                action.isEdit &&
-                action.blueprintApi != null &&
-                _canRunAction(action, item.record))
-            .firstOrNull;
-        return ProductCard(
-          product: item.product,
-          imageBytes: item.imageBytes,
-          onTap: config != null && edit != null && !_runningAction
-              ? () => _runRowAction(config, item.record, edit)
-              : null,
-          actions: config?.rowActions.isNotEmpty == true
-              ? SizedBox(
-                  width: double.infinity,
-                  child: LayoutBuilder(
-                    builder: (context, constraints) => Align(
-                      alignment: Alignment.centerRight,
-                      child: _rowActions(
-                        config,
-                        item.record,
-                        availableWidth: constraints.maxWidth,
-                      ),
-                    ),
-                  ),
-                )
-              : null,
-        );
-      },
-    );
   }
 
   Widget _nonProductRecords(AdminModuleData data) {
@@ -510,56 +442,15 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
     );
   }
 
-  /// Tablets and larger: the catalogue card layout.
-  Widget _catalogGrid(AdminModuleData data, List<AdminProduct> products) {
-    final config = data.configuration;
-    final edit = config?.rowActions
-        .where((action) =>
-            action.isEdit &&
-            action.blueprintApi != null &&
-            _canRunAction(action))
-        .firstOrNull;
-    return ProductGrid(
-      bottomPadding: _canCreate ? 96 : null,
-      catalogLayout: true,
-      itemCount: products.length,
-      itemBuilder: (context, index) {
-        final item = products[index];
-        return LayoutBuilder(
-          builder: (context, constraints) => CatalogProductCard(
-            product: item.product,
-            imageBytes: item.imageBytes,
-            onTap: config != null && edit != null && !_runningAction
-                ? () => _runRowAction(config, item.record, edit)
-                : null,
-            actions: config?.rowActions.isNotEmpty == true
-                ? _rowActions(
-                    config,
-                    item.record,
-                    availableWidth: constraints.maxWidth - 24,
-                    plain: true,
-                  )
-                : null,
-          ),
-        );
-      },
-    );
-  }
-
   /// Cards showing exactly the blueprint's columns: `display: false` ones are
   /// already dropped, and `mobileDisplay: false` ones are hidden on phones.
-  /// Tapping a card runs its edit action, else the (usually hidden) view one.
   Widget _blueprintProductGrid(
       AdminModuleData data, List<AdminProduct> products) {
     final config = data.configuration;
-    final viewDefinition = config?.rowAction('view', includeHidden: true);
-    final open = config?.rowActions
-            .where((action) =>
-                action.isEdit &&
-                action.blueprintApi != null &&
-                _canRunAction(action))
-            .firstOrNull ??
-        (viewDefinition == null ? null : AdminRowAction(viewDefinition));
+    final rowActions = config?.rowActions.toList() ?? const <AdminRowAction>[];
+    final compact = rowActions.any(
+            (action) => action.isView || action.isEdit || action.isDelete) &&
+        !rowActions.any((action) => action.name == 'addtocart');
     return LayoutBuilder(builder: (context, constraints) {
       final isWide = constraints.maxWidth >= 600;
       final columns = data.columns
@@ -571,52 +462,72 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
         catalogOnPhones: true,
         catalogExtent: (width) =>
             (width - 24) * 0.85 +
-            CatalogProductCard.textHeight(width, withMeta: true),
+            BlueprintProductCard.textHeight(width, columns, compact: compact),
         itemCount: products.length,
         itemBuilder: (context, index) {
           final item = products[index];
-          return BlueprintProductCard(
-            item: item,
-            columns: columns,
-            onTap: _cartCatalog != null &&
-                    viewDefinition != null &&
-                    item.product.upc != null
-                ? () => _openProductPage(item)
-                : config != null &&
-                        open != null &&
-                        _canRunAction(open, item.record) &&
-                        !_runningAction
-                    ? () => _runRowAction(config, item.record, open)
-                    : null,
-            actions: config?.rowActions.isNotEmpty == true
-                ? _cardActions(config!, item)
-                : null,
+          return LayoutBuilder(
+            builder: (context, constraints) => BlueprintProductCard(
+              item: item,
+              columns: columns,
+              compact: compact,
+              onTap: _runningAction ? null : () => _openProductCard(data, item),
+              actions: config != null && rowActions.isNotEmpty
+                  ? _cardActions(config, item, constraints.maxWidth - 24)
+                  : null,
+            ),
           );
         },
       );
     });
   }
 
+  Future<void> _openProductCard(AdminModuleData data, AdminProduct item) async {
+    final config = data.configuration;
+    if (config != null) {
+      final view = config.rowAction('view', includeHidden: true);
+      if (_cartCatalog != null && view != null && item.product.upc != null) {
+        await _openProductPage(item);
+        return;
+      }
+      final action = [
+        ...config.rowActions
+            .where((action) => action.isEdit && action.blueprintApi != null),
+        if (view != null) AdminRowAction(view),
+        ...config.rowActions
+            .where((action) => action.isView && !action.isPrint),
+      ].where((action) => _canRunAction(action, item.record)).firstOrNull;
+      if (action != null) {
+        await _runRowAction(config, item.record, action);
+        return;
+      }
+    }
+    await Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => AdminModuleScreen(
+        item: MenuItem(code: widget.item.code, name: 'Product Details'),
+        load: () async => AdminModuleData(
+          columns: data.columns,
+          records: [item.record],
+        ),
+      ),
+    ));
+  }
+
   /// Row actions as the blueprint names them: a labelled button (e.g.
   /// "Add +"), or a plain icon for edit / delete.
-  Widget _cardActions(AdminModuleConfiguration config, AdminProduct item) {
+  Widget _cardActions(AdminModuleConfiguration config, AdminProduct item,
+      double availableWidth) {
     final record = item.record;
     final actions = config.rowActions.toList(growable: false);
     final cart = _cart;
-    final upc = item.product.upc;
+    if (cart == null || !actions.any((action) => action.name == 'addtocart')) {
+      return _rowActions(config, record,
+          availableWidth: availableWidth, plain: true);
+    }
     return Row(mainAxisSize: MainAxisSize.min, children: [
       for (final action in actions)
-        if (action.name == 'addtocart' && cart != null)
-          ProductCartAction(
-            label: action.label,
-            quantity: cart.quantityFor(upc),
-            isUpdating: cart.isUpdating(upc) || cart.isLoading,
-            onAdd: () => _changeCartQuantity(item.product, 1),
-            onIncrease: () =>
-                _changeCartQuantity(item.product, cart.quantityFor(upc) + 1),
-            onDecrease: () =>
-                _changeCartQuantity(item.product, cart.quantityFor(upc) - 1),
-          )
+        if (action.name == 'addtocart')
+          _recordCartAction(item.product, action)
         else if (action.isDelete || action.isEdit)
           IconButton(
             tooltip: action.label,
@@ -755,52 +666,23 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
   List<Widget> _recordActions(
     AdminModuleConfiguration config,
     Map<String, dynamic> record,
-    Product? product,
   ) =>
       [
         for (final action in config.rowActions)
-          if (action.name == 'addtocart' && _cart != null && product != null)
-            _recordCartAction(product, action)
-          else
-            Tooltip(
-              message: action.label,
-              excludeFromSemantics: true,
-              child: TextButton(
-                style: TextButton.styleFrom(
-                  textStyle: const TextStyle(fontWeight: FontWeight.w800),
-                ),
-                onPressed: _runningAction || !_canRunAction(action, record)
-                    ? null
-                    : () => _runRowAction(config, record, action),
-                child: Text(action.label),
+          Tooltip(
+            message: action.label,
+            excludeFromSemantics: true,
+            child: TextButton(
+              style: TextButton.styleFrom(
+                textStyle: const TextStyle(fontWeight: FontWeight.w800),
               ),
+              onPressed: _runningAction || !_canRunAction(action, record)
+                  ? null
+                  : () => _runRowAction(config, record, action),
+              child: Text(action.label),
             ),
+          ),
       ];
-
-  ValueChanged<AdminProduct>? _tableProductOpener(
-      AdminModuleConfiguration config) {
-    final viewDefinition = config.rowAction('view', includeHidden: true);
-    final edit = config.rowActions
-        .where((action) =>
-            action.isEdit &&
-            action.blueprintApi != null &&
-            _canRunAction(action))
-        .firstOrNull;
-    final action = edit ??
-        (viewDefinition == null ? null : AdminRowAction(viewDefinition));
-    final useProductPage = _cartCatalog != null &&
-        viewDefinition != null &&
-        !widget.item.isProductManagement;
-    final canOpen = action != null && _canRunAction(action);
-    if (!useProductPage && !canOpen) return null;
-    return (item) {
-      if (useProductPage && item.product.upc != null) {
-        _openProductPage(item);
-      } else if (action != null && _canRunAction(action, item.record)) {
-        _runRowAction(config, item.record, action);
-      }
-    };
-  }
 
   Widget _recordCartAction(
     Product product,
