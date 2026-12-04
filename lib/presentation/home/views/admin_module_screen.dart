@@ -15,6 +15,7 @@ import '../../../domain/usecases/get_cart_items_use_case.dart';
 import '../../orders/viewmodels/cart_view_model.dart';
 import '../../orders/views/cart_screen.dart';
 import '../../orders/views/product_detail_screen.dart';
+import '../../shared/widgets/barcode_scanner_dialog.dart';
 import '../../shared/widgets/blueprint_product_card.dart';
 import '../../shared/widgets/blueprint_search_bar.dart';
 import '../../shared/widgets/product_card.dart';
@@ -111,6 +112,11 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
   CartViewModel? _cart;
   CatalogRepository? _cartCatalog;
 
+  /// The search blueprint's UPC / barcode text filter, if it has one. Product
+  /// pages with such a filter get a barcode-scanner button in the header.
+  SearchFilterField? _upcField;
+  bool _showsProducts = false;
+
   bool get _canSearch =>
       (widget.loadFiltered != null || widget.loadPage != null) &&
       widget.loadSearchFields != null;
@@ -136,6 +142,36 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
   void initState() {
     super.initState();
     _data = _remember(widget.load());
+    _findUpcField();
+  }
+
+  static final _upcPattern = RegExp(r'upc|barcode', caseSensitive: false);
+
+  Future<void> _findUpcField() async {
+    if (!_canSearch) return;
+    try {
+      final fields = await widget.loadSearchFields!() ?? const [];
+      final field = fields
+          .where((f) =>
+              f.isText &&
+              _upcPattern.hasMatch('${f.field} ${f.label} ${f.placeholder}'))
+          .firstOrNull;
+      if (mounted && field?.field != _upcField?.field) {
+        setState(() => _upcField = field);
+      }
+    } on Exception {
+      // No search blueprint: no scanner.
+    }
+  }
+
+  /// Opens the camera, then searches by the scanned code via the UPC filter.
+  Future<void> _scanBarcode() async {
+    final field = _upcField;
+    if (field == null) return;
+    final code = await showBarcodeScanner(context);
+    if (!mounted || code == null || code.isEmpty) return;
+    _filters = {..._filters, field.field: code};
+    _reloadRecords();
   }
 
   @override
@@ -242,6 +278,11 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
       _ensureCart(_configuration);
       _lastLoaded = value;
       if (unfiltered) _unfiltered = value;
+      final showsProducts =
+          value.catalogProducts != null || value.products != null;
+      if (mounted && showsProducts != _showsProducts) {
+        setState(() => _showsProducts = showsProducts);
+      }
       final useTable = _configuration?.usesTableLayout == true;
       if (mounted && useTable != _usesTableLayout) {
         setState(() => _usesTableLayout = useTable);
@@ -269,6 +310,7 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
     _localRecordQuery = '';
     _refreshCount++;
     _reloadRecords();
+    _findUpcField();
     return _data.then((_) {}, onError: (_) {});
   }
 
@@ -662,17 +704,25 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
           )
         else
           HeaderSearchButton(controller: _headerSearch),
-      if (cart != null && cartAction != null) ...[
-        TextButton.icon(
-          onPressed: _openCart,
-          icon: const Icon(Icons.shopping_cart_outlined),
-          label: Text('${label == null || label.isEmpty ? 'Cart' : label}'
-              '${cart.itemCount > 0 ? ' (${cart.itemCount})' : ''}'),
-          style: TextButton.styleFrom(
-              foregroundColor: Theme.of(context).appBarTheme.foregroundColor ??
-                  AppColors.text),
+      if (_upcField != null && _showsProducts)
+        IconButton(
+          key: const ValueKey('header-barcode-scanner'),
+          tooltip: 'Scan barcode',
+          onPressed: _scanBarcode,
+          icon: const Icon(Icons.qr_code_scanner_rounded),
         ),
-        const SizedBox(width: 8),
+      if (cart != null && cartAction != null) ...[
+        IconButton(
+          key: const ValueKey('header-cart'),
+          tooltip: label == null || label.isEmpty ? 'Cart' : label,
+          onPressed: _openCart,
+          icon: Badge.count(
+            count: cart.itemCount,
+            isLabelVisible: cart.itemCount > 0,
+            child: const Icon(Icons.shopping_cart_outlined),
+          ),
+        ),
+        const SizedBox(width: 4),
       ],
     ];
   }
