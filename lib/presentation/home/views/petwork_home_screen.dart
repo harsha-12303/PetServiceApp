@@ -13,6 +13,7 @@ import '../dashboard/dashboard_screen.dart';
 import 'admin_module_screen.dart';
 import 'app_drawer.dart';
 import 'module_record_screen.dart';
+import 'profile_dialog.dart';
 import 'walk_in_bill_screen.dart';
 
 class PetWorkHomeScreen extends StatefulWidget {
@@ -159,7 +160,6 @@ class _PetWorkHomeScreenState extends State<PetWorkHomeScreen> {
         openBlueprint: _openBlueprint,
         openRow: _openRow,
         drawer: _drawer(isHome: true),
-        onLogout: _logout,
         onProfile: _openProfile,
       );
     }
@@ -208,12 +208,7 @@ class _PetWorkHomeScreenState extends State<PetWorkHomeScreen> {
             IconButton(
                 tooltip: 'Profile',
                 icon: const Icon(Icons.account_circle_outlined),
-                onPressed: _openProfile),
-            if (isHome)
-              IconButton(
-                  tooltip: 'Sign out',
-                  icon: const Icon(Icons.logout),
-                  onPressed: _logout),
+                onPressed: () => _openProfile(allowLogout: isHome)),
           ],
         ),
         body: body,
@@ -296,11 +291,21 @@ class _PetWorkHomeScreenState extends State<PetWorkHomeScreen> {
   Future<void> _save(ModuleRecordForm form, Map<String, Object?> values) =>
       _authorized(() => _repository.createRecord(_token, form, values));
 
-  void _openProfile() {
-    Navigator.of(context).push<void>(MaterialPageRoute(
-      builder: (_) => Scaffold(appBar: AppBar(title: const Text('Profile'))),
-    ));
-  }
+  Future<void> _openProfile({bool allowLogout = true}) => showDialog<void>(
+        context: context,
+        barrierColor: Colors.black26,
+        builder: (_) => ProfileDialog(
+          load: () async {
+            if (widget.adminModuleRepository == null) {
+              throw const AppException('Could not load the profile.');
+            }
+            final response = await _authorized(
+                () => _repository.getWithHeaders(_token, '/users/api/me'));
+            return response.body;
+          },
+          onLogout: allowLogout ? _logout : null,
+        ),
+      );
 
   Future<void> _openBlueprint(
       String title, String path, String dashboardTitle) async {

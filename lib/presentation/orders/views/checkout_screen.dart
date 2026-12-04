@@ -11,6 +11,7 @@ import '../../../domain/entities/models.dart';
 import '../../../domain/repositories/catalog_repository.dart';
 import '../../../domain/usecases/add_to_cart_use_case.dart';
 import '../../../domain/usecases/get_cart_items_use_case.dart';
+import '../../home/views/thermal_invoice_screen.dart';
 import '../viewmodels/cart_view_model.dart';
 import 'upi_payment_screen.dart';
 
@@ -89,7 +90,8 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     final catalog = widget.catalogRepository;
     final mode = _paymentMode;
     final name = _name.text.trim();
-    final total = _total(_cart.items);
+    final phone = _phone.text.trim();
+    final items = List<CartItem>.of(_cart.items);
     StoreCheckoutResult? result;
     setState(() => _placingOrder = true);
     try {
@@ -99,7 +101,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       result = await (catalog as StoreCheckout).placeOrder(
         bearerToken: widget.bearerToken,
         name: name,
-        mobileNumber: _phone.text.trim(),
+        mobileNumber: phone,
         paymentMode: mode,
       );
     } on Exception catch (error) {
@@ -113,17 +115,19 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       if (mounted) setState(() => _placingOrder = false);
     }
     if (result == null || !mounted) return;
-    final placed = _PlacedOrder(
-      orderNumber: result.orderNumber,
-      total: total,
-      customerName: name,
-      // The reply's paymentMode may be null; fall back to the chosen mode.
-      paymentMode: result.paymentMode ?? mode,
-    );
+    final placed = _PlacedOrder.fromCheckout(result, mode, name, phone, items);
     final qr = result.upiQr;
-    if (mode != StorePaymentMode.online || qr == null) {
+    if (mode == StorePaymentMode.cash || result.paymentConfirmed) {
       setState(() => _placed = placed);
       await _cart.load(widget.bearerToken);
+      return;
+    }
+    if (qr == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('The order was created. Payment has not been confirmed.'),
+      ));
+      unawaited(_cart.load(widget.bearerToken));
+      await Navigator.of(context).maybePop();
       return;
     }
     // ONLINE with a QR: the server cart is now empty, so refresh it.
@@ -134,7 +138,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           bearerToken: widget.bearerToken,
           checkout: catalog as StoreCheckout,
           qr: qr,
-          amount: qr.amount ?? total,
+          amount: qr.amount ?? placed.total,
           orderNumber: result!.orderNumber,
           lookupKeys: result.lookupKeys,
         ),
@@ -238,6 +242,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (_placed case final order?) return _OrderPlacedView(order: order);
     final total = _total(_cart.items);
     final footerGutter = _tabletGutter(MediaQuery.sizeOf(context).width);
     return PopScope(
@@ -251,19 +256,15 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
             child: Container(height: 1, color: AppColors.border),
           ),
         ),
-        body: _orderPlaced
-            ? _OrderPlacedView(order: _placed!)
-            : _cart.isLoading
-                ? const Center(
-                    child: CircularProgressIndicator(color: AppColors.primary))
-                : _cart.errorMessage != null
-                    ? Center(child: Text(_cart.errorMessage!))
-                    : _cart.items.isEmpty
-                        ? const Center(child: Text('Your cart is empty.'))
-                        : _content(total),
-        bottomNavigationBar: _orderPlaced ||
-                _cart.items.isEmpty ||
-                _cart.isLoading
+        body: _cart.isLoading
+            ? const Center(
+                child: CircularProgressIndicator(color: AppColors.primary))
+            : _cart.errorMessage != null
+                ? Center(child: Text(_cart.errorMessage!))
+                : _cart.items.isEmpty
+                    ? const Center(child: Text('Your cart is empty.'))
+                    : _content(total),
+        bottomNavigationBar: _cart.items.isEmpty || _cart.isLoading
             ? null
             : SafeArea(
                 minimum: footerGutter == null
@@ -597,11 +598,65 @@ class _PlacedOrder {
     required this.total,
     required this.customerName,
     required this.paymentMode,
+    required this.receipt,
   });
+
+  factory _PlacedOrder.fromCheckout(StoreCheckoutResult result,
+      StorePaymentMode mode, String name, String phone, List<CartItem> items) {
+    final order = result.order;
+    final customer = _text(order['customerName']) ?? name;
+    final payment = result.paymentMode ?? mode;
+    final total = num.tryParse(
+            '${order['grandTotal'] ?? order['totalAmount'] ?? order['billTotal'] ?? ''}') ??
+        result.upiQr?.amount ??
+        _total(items);
+    final receiptItems = order['items'];
+    return _PlacedOrder(
+      orderNumber: result.orderNumber,
+      total: total,
+      customerName: customer,
+      paymentMode: payment,
+      receipt: {
+        ...order,
+        'orderNo': result.orderNumber,
+        'customerName': customer,
+        'customerPhone':
+            _text(order['customerPhone'] ?? order['mobile']) ?? phone,
+        'grandTotal': total,
+        'placedAt': order['placedAt'] ??
+            order['createdAt'] ??
+            order['invoiceDate'] ??
+            order['billedOn'] ??
+            DateTime.now().toUtc().toIso8601String(),
+        'paymentMethod': _text(order['paymentMethod']) ??
+            (payment == StorePaymentMode.online ? 'UPI' : 'CASH'),
+        'items': receiptItems is List && receiptItems.isNotEmpty
+            ? receiptItems
+            : [
+                for (final item in items)
+                  {
+                    'variantName': [item.product.name, item.product.unitLabel]
+                        .where((text) => text.isNotEmpty)
+                        .join(' '),
+                    'quantity': item.quantity,
+                    'mrp': item.product.mrp,
+                    'unitPrice': _price(item.product.price),
+                  },
+              ],
+      },
+    );
+  }
+
+  static String? _text(Object? value) {
+    final text = value?.toString().trim();
+    return text == null || text.isEmpty ? null : text;
+  }
+
   final String? orderNumber;
   final num total;
   final String customerName;
   final StorePaymentMode paymentMode;
+  final Map<String, dynamic> receipt;
 }
 
 class _OrderPlacedView extends StatelessWidget {
@@ -613,28 +668,97 @@ class _OrderPlacedView extends StatelessWidget {
     final paidHow = order.paymentMode == StorePaymentMode.online
         ? 'paid online (UPI)'
         : 'paid in cash';
-    return Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const Icon(Icons.check_circle, color: _cashGreen, size: 64),
-          const SizedBox(height: 12),
-          const Text('Order placed successfully.',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-          if (order.orderNumber case final number?) ...[
-            const SizedBox(height: 6),
-            Text('Order $number',
-                textAlign: TextAlign.center,
-                style: const TextStyle(fontWeight: FontWeight.w700)),
-          ],
-          const SizedBox(height: 6),
-          Text(
-            '${formatInr(order.total)} for ${order.customerName}, $paidHow.',
-            textAlign: TextAlign.center,
-            style: const TextStyle(color: AppColors.textMuted),
+    final shape =
+        RoundedRectangleBorder(borderRadius: BorderRadius.circular(10));
+    return Scaffold(
+      backgroundColor: const Color(0xFFF5F6F7),
+      body: SafeArea(
+        child: Center(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(24, 56, 24, 24),
+            children: [
+              Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 440),
+                  child: Column(children: [
+                    const CircleAvatar(
+                      radius: 49,
+                      backgroundColor: Color(0xFFCFF6D6),
+                      child: Icon(Icons.check_circle_outline_rounded,
+                          size: 54, color: _cashGreen),
+                    ),
+                    const SizedBox(height: 22),
+                    const Text('Order placed',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                            color: Colors.black,
+                            fontSize: 28,
+                            fontWeight: FontWeight.w800)),
+                    if (order.orderNumber case final number?) ...[
+                      const SizedBox(height: 18),
+                      Text.rich(
+                        TextSpan(text: 'Order no. ', children: [
+                          TextSpan(
+                              text: number,
+                              style:
+                                  const TextStyle(fontWeight: FontWeight.w700)),
+                        ]),
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                            fontSize: 18, color: Color(0xFF657385)),
+                      ),
+                    ],
+                    const SizedBox(height: 16),
+                    Text(
+                      '${formatInr(order.total)} for ${order.customerName}, $paidHow.',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                          fontSize: 18, color: Color(0xFF657385)),
+                    ),
+                    const SizedBox(height: 36),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 275),
+                      child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            FilledButton(
+                              style: FilledButton.styleFrom(
+                                  backgroundColor: AppColors.primary,
+                                  foregroundColor: AppColors.onPrimary,
+                                  shape: shape,
+                                  minimumSize: const Size(0, 49),
+                                  textStyle: const TextStyle(
+                                      fontSize: 18,
+                                      fontWeight: FontWeight.w700)),
+                              onPressed: () => Navigator.of(context).pop(true),
+                              child: const Text('Done'),
+                            ),
+                            const SizedBox(height: 12),
+                            FilledButton.tonalIcon(
+                              style: FilledButton.styleFrom(
+                                  backgroundColor: const Color(0xFFDAE2EF),
+                                  foregroundColor: AppColors.text,
+                                  shape: shape,
+                                  minimumSize: const Size(0, 49),
+                                  textStyle: const TextStyle(
+                                      fontSize: 18,
+                                      fontWeight: FontWeight.w600)),
+                              onPressed: () => Navigator.of(context)
+                                  .push<void>(MaterialPageRoute(
+                                builder: (_) =>
+                                    ThermalInvoiceScreen(order: order.receipt),
+                              )),
+                              icon: const Icon(Icons.print_outlined),
+                              label: const Text('Print receipt'),
+                            ),
+                          ]),
+                    ),
+                  ]),
+                ),
+              ),
+            ],
           ),
-        ]),
+        ),
       ),
     );
   }

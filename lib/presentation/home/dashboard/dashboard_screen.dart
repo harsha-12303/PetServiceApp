@@ -8,6 +8,7 @@ import '../../../core/errors/app_exception.dart';
 import '../../../domain/entities/models.dart';
 import '../../../domain/repositories/admin_module_repository.dart';
 import '../../shared/widgets/blueprint_dropdown.dart';
+import '../../shared/widgets/search_filter_dropdown.dart';
 import 'dashboard_blueprint.dart';
 import 'dashboard_cards.dart';
 import 'dashboard_data.dart';
@@ -29,7 +30,6 @@ class DashboardScreen extends StatefulWidget {
     required this.openBlueprint,
     required this.openRow,
     required this.drawer,
-    required this.onLogout,
     this.onProfile,
   });
 
@@ -40,7 +40,6 @@ class DashboardScreen extends StatefulWidget {
   final OpenDashboardBlueprint openBlueprint;
   final OpenDashboardRow openRow;
   final Widget drawer;
-  final VoidCallback onLogout;
   final VoidCallback? onProfile;
 
   @override
@@ -198,10 +197,6 @@ class _DashboardScreenState extends State<DashboardScreen>
                       tooltip: 'Profile',
                       icon: const Icon(Icons.account_circle_outlined),
                       onPressed: widget.onProfile),
-                IconButton(
-                    tooltip: 'Sign out',
-                    icon: const Icon(Icons.logout),
-                    onPressed: widget.onLogout),
               ],
             ),
             body: LayoutBuilder(builder: (context, constraints) {
@@ -322,26 +317,19 @@ class _DashboardScreenState extends State<DashboardScreen>
         decoration: decoration,
         emptyLabel: all,
         onChanged: changed,
+        useAnchoredMenu: true,
       );
     }
     final choices = field.options ?? const <String, String>{};
     final current = _filters[field.field];
-    return DropdownButtonFormField<String>(
-      key: ValueKey((field.field, current)),
-      isExpanded: true,
-      initialValue: current ?? '',
+    return SearchFilterDropdown(
+      value: current,
       decoration: decoration,
-      items: [
-        DropdownMenuItem(value: '', child: Text(all)),
-        if (current != null && !choices.containsKey(current))
-          DropdownMenuItem(
-              value: current,
-              child: Text(current, overflow: TextOverflow.ellipsis)),
-        for (final option in choices.entries)
-          DropdownMenuItem(
-              value: option.key,
-              child: Text(option.value, overflow: TextOverflow.ellipsis)),
-      ],
+      emptyLabel: all,
+      options: {
+        if (current != null && !choices.containsKey(current)) current: current,
+        ...choices,
+      },
       onChanged: changed,
     );
   }

@@ -7,6 +7,7 @@ import '../../../domain/repositories/admin_module_repository.dart';
 import 'blueprint_dropdown.dart';
 import 'search_field_style.dart';
 import 'search_filter_panel.dart';
+import 'search_filter_dropdown.dart';
 
 /// The search area of a list page, driven by the search blueprint:
 ///
@@ -526,24 +527,13 @@ class _BlueprintSearchBarState extends State<BlueprintSearchBar> {
         values: _values,
         decoration: decoration,
         onChanged: (value) => _set(fields, field.field, value),
+        useAnchoredMenu: true,
       );
     }
-    final options = field.options!;
-    final current = _values[field.field];
-    return DropdownButtonFormField<String>(
-      key: ValueKey('search-${field.field}-$current'),
-      isExpanded: true,
-      borderRadius: BorderRadius.circular(14),
-      initialValue: options.containsKey(current) ? current : '',
+    return SearchFilterDropdown(
+      value: _values[field.field],
       decoration: decoration,
-      items: [
-        const DropdownMenuItem(value: '', child: Text('All')),
-        for (final option in options.entries)
-          DropdownMenuItem(
-            value: option.key,
-            child: Text(option.value, overflow: TextOverflow.ellipsis),
-          ),
-      ],
+      options: field.options!,
       onChanged: (value) => _set(fields, field.field, value),
     );
   }

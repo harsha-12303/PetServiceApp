@@ -366,18 +366,23 @@ class CatalogRemoteDataSource {
 
   static StoreCheckoutResult _checkoutResult(Object? reply) {
     final root = reply is Map ? reply : const {};
+    final data = root['data'];
     final scopes = <Map>[
       root,
-      if (root['data'] is Map) root['data'] as Map,
+      if (data is Map) data,
       if (root['order'] is Map) root['order'] as Map,
+      if (data is Map && data['order'] is Map) data['order'] as Map,
     ];
+    final order = <String, dynamic>{
+      for (final scope in scopes)
+        for (final entry in scope.entries)
+          if (entry.value != null) entry.key as String: entry.value,
+    };
 
     String? first(List<String> keys) {
-      for (final scope in scopes) {
-        for (final key in keys) {
-          final value = _text(scope[key]);
-          if (value != null) return value;
-        }
+      for (final key in keys) {
+        final value = _text(order[key]);
+        if (value != null) return value;
       }
       return null;
     }
@@ -400,9 +405,13 @@ class CatalogRemoteDataSource {
       orderNumber:
           first(const ['orderNumber', 'orderNo', 'orderCode', 'orderId', 'id']),
       paymentMode: StorePaymentMode.tryParse(first(const ['paymentMode'])),
-      upiQr: _upiQr(root['upiQr'] ??
-          (root['data'] is Map ? (root['data'] as Map)['upiQr'] : null)),
+      upiQr: scopes.map((scope) => _upiQr(scope['upiQr'])).nonNulls.firstOrNull,
       lookupKeys: lookupKeys,
+      order: order,
+      paymentConfirmed: isPaidPaymentStatus(
+              first(const ['paymentStatus', 'payment_status'])) ||
+          order['isPaid'] == true ||
+          order['paid'] == true,
     );
   }
 
