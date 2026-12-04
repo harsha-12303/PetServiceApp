@@ -14,6 +14,7 @@ import 'dashboard_cards.dart';
 import 'dashboard_data.dart';
 
 final dashboardRouteObserver = RouteObserver<ModalRoute<dynamic>>();
+const _dashboardGap = 16.0;
 
 typedef OpenDashboardBlueprint = Future<void> Function(
     String title, String path, String dashboardTitle);
@@ -181,7 +182,7 @@ class _DashboardScreenState extends State<DashboardScreen>
         builder: (context, snapshot) {
           final data = snapshot.data;
           return Scaffold(
-            backgroundColor: AppColors.primarySoft,
+            backgroundColor: DashboardTones.page,
             drawer: widget.drawer,
             appBar: AppBar(
               leading: Builder(
@@ -223,16 +224,13 @@ class _DashboardScreenState extends State<DashboardScreen>
                   physics: const AlwaysScrollableScrollPhysics(),
                   padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
                   children: [
-                    if (data.blueprint.subtitle case final subtitle?)
-                      Padding(
-                          padding: const EdgeInsets.only(bottom: 12),
-                          child: Text(subtitle)),
-                    _toolbar(),
+                    _hero(data),
+                    if (_filterLoads.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      _toolbar(),
+                    ],
                     const SizedBox(height: 16),
-                    for (final (index, section)
-                        in data.blueprint.sections.indexed)
-                      _section(data, section, phone, constraints.maxWidth - 32,
-                          index),
+                    ..._sections(data, phone, constraints.maxWidth - 32),
                   ],
                 ),
               );
@@ -259,6 +257,33 @@ class _DashboardScreenState extends State<DashboardScreen>
         ],
       );
 
+  /// One quiet line: subtitle on the left, freshness + refresh on the right.
+  Widget _hero(DashboardSetup data) {
+    final text = Theme.of(context).textTheme;
+    // The app bar already shows the title, so only the subtitle is repeated.
+    final headline = data.blueprint.subtitle;
+    return Row(children: [
+      Expanded(
+        child: headline == null
+            ? const SizedBox.shrink()
+            : Text(headline,
+                style: text.bodyLarge?.copyWith(
+                    color: AppColors.text, fontWeight: FontWeight.w500)),
+      ),
+      if (_updatedAt case final updated?)
+        Text('Updated ${dashboardRelativeTime(updated)}',
+            style: text.bodySmall
+                ?.copyWith(color: AppColors.textMuted.withValues(alpha: .75))),
+      const SizedBox(width: 4),
+      IconButton(
+          tooltip: 'Refresh dashboard',
+          onPressed: _refresh,
+          color: AppColors.primary,
+          visualDensity: VisualDensity.compact,
+          icon: const Icon(Icons.refresh_rounded, size: 20)),
+    ]);
+  }
+
   Widget _toolbar() => Wrap(
         spacing: 12,
         runSpacing: 8,
@@ -278,13 +303,6 @@ class _DashboardScreenState extends State<DashboardScreen>
                 return SizedBox(width: 230, child: _dropdown(field));
               },
             ),
-          if (_updatedAt case final updated?)
-            Text('Updated ${dashboardRelativeTime(updated)}',
-                style: Theme.of(context).textTheme.bodySmall),
-          IconButton(
-              tooltip: 'Refresh dashboard',
-              onPressed: _refresh,
-              icon: const Icon(Icons.refresh)),
         ],
       );
 
@@ -334,57 +352,174 @@ class _DashboardScreenState extends State<DashboardScreen>
     );
   }
 
+  double _actionsPanelWidth(double width) => math.min(420.0, width / 3);
+
+  Iterable<Widget> _sections(
+      DashboardSetup data, bool phone, double width) sync* {
+    final sections = data.blueprint.sections;
+    for (var index = 0; index < sections.length; index++) {
+      final section = sections[index];
+      final last = section.widgets.lastOrNull;
+      final next = index + 1 < sections.length ? sections[index + 1] : null;
+      final actions = next?.widgets ?? const <DashboardWidget>[];
+      final tableWidth = width -
+          _actionsPanelWidth(width) -
+          _dashboardGap -
+          DashboardPanel.contentPadding.horizontal;
+      final pairActions = !phone &&
+          width >= 960 &&
+          last != null &&
+          last.type == 'datatable' &&
+          tableWidth >= _DashboardTable.minimumWidth(last) &&
+          actions.isNotEmpty &&
+          actions.every((spec) => spec.type == 'quickactions');
+      yield _section(data, section, phone, width, index,
+          sideActions: pairActions ? actions : const []);
+      if (pairActions) index++;
+    }
+  }
+
   Widget _section(DashboardSetup data, DashboardSection section, bool phone,
-      double width, int index) {
+      double width, int index,
+      {required List<DashboardWidget> sideActions}) {
     final cards =
         section.widgets.where((spec) => !phone || spec.mobileDisplay).toList();
     if (cards.isEmpty) return const SizedBox.shrink();
-    const gap = 12.0;
+    const gap = _dashboardGap;
     final title = data.blueprint.title ?? widget.menu.name;
     Future<void> open(String name, String path) =>
         _open(() => widget.openBlueprint(name, path, title));
+    Widget tile(DashboardWidget spec,
+            {Color? accent, bool stackActions = false}) =>
+        _DashboardTile(
+          key: ObjectKey(spec),
+          spec: spec,
+          setup: data,
+          phone: phone,
+          loader: _loader,
+          version: _version,
+          filters: _filters,
+          accent: accent,
+          stackActions: stackActions,
+          openBlueprint: open,
+          openRow: (action, row) =>
+              _open(() => widget.openRow(spec, action, row)),
+        );
+
+    // KPIs of a section share one panel titled with the section name; every
+    // other widget is its own panel titled with the widget name.
+    final kpis = cards.where((spec) => spec.type == 'kpi').toList();
+    final others = cards.where((spec) => spec.type != 'kpi').toList();
+    final pairedTable = sideActions.isEmpty ? null : others.removeLast();
+    const tileGap = 14.0;
+    final inner =
+        math.max(0.0, width - DashboardPanel.contentPadding.horizontal);
     return Padding(
       key: ValueKey(index),
-      padding: const EdgeInsets.only(bottom: 20),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        if (section.title case final title?)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Text(title.toUpperCase(),
-                style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                      color: AppColors.textMuted,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: .8,
-                    )),
+      padding: const EdgeInsets.only(bottom: gap),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (kpis.isNotEmpty)
+          DashboardPanel(
+            title: section.title,
+            child: Column(
+                children: _fitRows(
+              inner,
+              tileGap,
+              [for (final spec in kpis) _kpiWidth(spec, phone, inner, tileGap)],
+              (index) => tile(kpis[index], accent: dashboardAccent(index)),
+            ).toList()),
           ),
-        Wrap(spacing: gap, runSpacing: gap, children: [
-          for (final (index, spec) in cards.indexed)
-            SizedBox(
-              key: ValueKey((spec.id, index)),
-              width: _cardWidth(spec, phone, width, gap),
-              child: _DashboardTile(
-                spec: spec,
-                setup: data,
-                phone: phone,
-                loader: _loader,
-                version: _version,
-                filters: _filters,
-                openBlueprint: open,
-                openRow: (action, row) =>
-                    _open(() => widget.openRow(spec, action, row)),
-              ),
+        if (others.isNotEmpty || pairedTable != null) ...[
+          if (kpis.isNotEmpty)
+            const SizedBox(height: gap)
+          else if (section.title case final title?)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10, left: 2),
+              child: Text(title.toUpperCase(),
+                  style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: .8,
+                      color: DashboardTones.muted)),
             ),
-        ]),
+          ..._fitRows(
+              width,
+              gap,
+              [for (final spec in others) _cardWidth(spec, phone, width, gap)],
+              (index) => tile(others[index])),
+          if (pairedTable != null) ...[
+            if (others.isNotEmpty) const SizedBox(height: gap),
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Expanded(child: tile(pairedTable)),
+              const SizedBox(width: gap),
+              SizedBox(
+                width: _actionsPanelWidth(width),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: gap,
+                  children: [
+                    for (final action in sideActions)
+                      tile(action, stackActions: true),
+                  ],
+                ),
+              ),
+            ]),
+          ],
+        ],
       ]),
     );
   }
 
+  /// Keep blueprint spans as preferred widths and share any spare row space.
+  Iterable<Widget> _fitRows(double width, double gap, List<double> preferred,
+      Widget Function(int) tile) sync* {
+    var start = 0;
+    while (start < preferred.length) {
+      var end = start + 1;
+      var used = preferred[start];
+      while (end < preferred.length &&
+          used + gap + preferred[end] <= width + 0.01) {
+        used += gap + preferred[end];
+        end++;
+      }
+      if (start > 0) yield SizedBox(height: gap);
+      yield Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        for (var index = start; index < end; index++) ...[
+          if (index > start) SizedBox(width: gap),
+          if (index == end - 1)
+            Expanded(child: tile(index))
+          else
+            SizedBox(
+              width: preferred[index] +
+                  math.max(0.0, width - used) / (end - start),
+              child: tile(index),
+            ),
+        ],
+      ]);
+      start = end;
+    }
+  }
+
+  /// Stat tiles: two per row on phones, otherwise the blueprint's colSpan
+  /// (3 -> four per row, 4 -> three per row) when there is room for it.
+  double _kpiWidth(DashboardWidget spec, bool phone, double width, double gap) {
+    final span = phone || width < 700
+        ? 6
+        : spec.colSpan <= 4
+            ? spec.colSpan
+            : 6;
+    return math.max(0, (width + gap) * span / 12 - gap);
+  }
+
   double _cardWidth(
       DashboardWidget spec, bool phone, double width, double gap) {
-    final span = phone
-        ? (spec.type == 'kpi' ? 6 : 12)
-        : (spec.colSpan <= 4 ? 6 : spec.colSpan);
-    return math.max(0, (width + gap) * span / 12 - gap);
+    final span = phone ? 12 : (spec.colSpan <= 4 ? 6 : spec.colSpan);
+    final cardWidth = math.max(0.0, (width + gap) * span / 12 - gap);
+    return spec.type == 'datatable' &&
+            cardWidth - DashboardPanel.contentPadding.horizontal <
+                _DashboardTable.minimumWidth(spec)
+        ? width
+        : cardWidth;
   }
 }
 
@@ -396,24 +531,29 @@ class _PlaceholderCard extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         height: height,
         decoration: BoxDecoration(
-          color: AppColors.primaryTint,
-          borderRadius: BorderRadius.circular(12),
+          color: DashboardTones.divider,
+          borderRadius: BorderRadius.circular(6),
         ),
       );
 }
 
 class _DashboardTile extends StatefulWidget {
   const _DashboardTile({
+    super.key,
     required this.spec,
     required this.setup,
     required this.phone,
     required this.loader,
     required this.version,
     required this.filters,
+    required this.stackActions,
     required this.openBlueprint,
     required this.openRow,
+    this.accent,
   });
   final DashboardWidget spec;
+  final bool stackActions;
+  final Color? accent;
   final DashboardSetup setup;
   final bool phone;
   final DashboardLoader loader;
@@ -554,44 +694,132 @@ class _DashboardTileState extends State<_DashboardTile> {
           tip: filled,
           value: _data,
           onOpen: open,
+          accent: widget.accent,
           error: _hasData ? null : message);
     }
-    final child = switch (spec.type) {
-      'quickactions' => Wrap(spacing: 8, runSpacing: 8, children: [
-          for (final action in spec.actions)
-            if (action.blueprintApi case final path?)
-              OutlinedButton.icon(
-                onPressed: () => widget.openBlueprint(action.title, path),
-                icon: Icon(dashboardIcon(action.icon)),
-                label: Text(action.title),
-              ),
-        ]),
-      _ when !_hasData && error != null => Text(message),
+    Widget card(Widget child) => DashboardCard(
+          spec: spec,
+          tip: filled,
+          onOpen: open,
+          accent: widget.accent,
+          child: child,
+        );
+    if (spec.type == 'datatable' && _hasData) {
+      final rows = _data as List<DashboardJson>;
+      final columns = widget.phone
+          ? spec.columns.where((column) => column.mobileDisplay).toList()
+          : spec.columns;
+      return LayoutBuilder(builder: (context, constraints) {
+        final useTable = !widget.phone &&
+            rows.isNotEmpty &&
+            constraints.maxWidth - DashboardPanel.contentPadding.horizontal >=
+                _DashboardTable.minimumWidth(spec);
+        return card(_DashboardTable(
+          spec: spec,
+          columns: columns,
+          stacked: !useTable,
+          rows: rows,
+          onAction: widget.openRow,
+        ));
+      });
+    }
+    return card(switch (spec.type) {
+      'quickactions' => _quickActions(),
+      _ when !_hasData && error != null => DashboardEmpty(message),
       _ when !_hasData =>
-        _PlaceholderCard(height: spec.type == 'kpi' ? 37 : 128),
+        _PlaceholderCard(height: spec.type == 'kpi' ? 30 : 128),
       'chart' =>
         DashboardChart(spec: spec, points: _data as List<DashboardPoint>),
-      'datatable' => _DashboardTable(
-          spec: spec,
-          phone: widget.phone,
-          rows: _data as List<DashboardJson>,
-          onAction: widget.openRow),
       _ => const SizedBox.shrink(),
-    };
-    return DashboardCard(spec: spec, tip: filled, onOpen: open, child: child);
+    });
   }
+
+  Widget _quickActions() {
+    final children = [
+      for (final (index, action) in widget.spec.actions
+          .where((action) => action.blueprintApi != null)
+          .indexed)
+        _QuickAction(
+          title: action.title,
+          icon: dashboardIcon(action.icon),
+          color: dashboardAccent(index),
+          onTap: () => widget.openBlueprint(action.title, action.blueprintApi!),
+        ),
+    ];
+    return widget.stackActions
+        ? Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 8,
+            children: children)
+        : Wrap(spacing: 12, runSpacing: 12, children: children);
+  }
+}
+
+class _QuickAction extends StatelessWidget {
+  const _QuickAction(
+      {required this.title,
+      required this.icon,
+      required this.color,
+      required this.onTap});
+  final String title;
+  final IconData icon;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Material(
+        color: AppColors.surface,
+        shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(8),
+            side: const BorderSide(color: DashboardTones.line)),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(10, 10, 16, 10),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              DashboardIconBadge(icon: icon, color: color, size: 34),
+              const SizedBox(width: 12),
+              Flexible(
+                child: Text(title,
+                    style: const TextStyle(
+                        color: DashboardTones.heading,
+                        fontWeight: FontWeight.w500,
+                        fontSize: 14)),
+              ),
+            ]),
+          ),
+        ),
+      );
 }
 
 class _DashboardTable extends StatelessWidget {
   const _DashboardTable(
       {required this.spec,
-      required this.phone,
+      required this.columns,
+      required this.stacked,
       required this.rows,
       required this.onAction});
   final DashboardWidget spec;
-  final bool phone;
+  final List<DashboardColumn> columns;
+  final bool stacked;
   final List<DashboardJson> rows;
   final Future<void> Function(DashboardAction, DashboardJson) onAction;
+
+  static const _body = Color(0xFF374151);
+  static const _actionSize = 40.0;
+  static const _actionGap = 4.0;
+
+  static double _actionsWidth(DashboardWidget spec) =>
+      switch (spec.rowActions.length) {
+        0 => 0,
+        1 => 64,
+        _ => _actionSize * 2 + _actionGap,
+      };
+
+  static double minimumWidth(DashboardWidget spec) =>
+      spec.columns.length * _FittedDashboardColumnWidth.minimumLimit +
+      _actionsWidth(spec);
 
   bool _numeric(DashboardColumn column) =>
       const {'currency', 'number'}.contains(column.format) ||
@@ -599,132 +827,229 @@ class _DashboardTable extends StatelessWidget {
               caseSensitive: false)
           .hasMatch(column.field);
 
-  Widget _cell(DashboardJson row, DashboardColumn column) {
+  bool _code(DashboardColumn column) =>
+      RegExp(r'no$|code|upc|sku', caseSensitive: false).hasMatch(column.field);
+
+  bool _status(DashboardColumn column) =>
+      column.format == null &&
+      RegExp(r'status|payment', caseSensitive: false)
+          .hasMatch('${column.field} ${column.label}');
+
+  bool _descriptive(DashboardColumn column) =>
+      !_numeric(column) &&
+      !_status(column) &&
+      !_code(column) &&
+      column.format == null;
+
+  Widget _tableCell(DashboardColumn column, EdgeInsets padding, Widget child) =>
+      ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: _descriptive(column) ? 440 : 220),
+        child: Padding(padding: padding, child: child),
+      );
+
+  Widget _cell(DashboardJson row, DashboardColumn column,
+      {bool primary = false}) {
     final value = row[column.field] ?? dashboardValueAt(row, column.field);
     final display = dashboardFormat(value, column.format);
-    final status = RegExp(r'status|payment', caseSensitive: false)
-        .hasMatch('${column.field} ${column.label}');
-    if (status && column.format == null && value != null) {
+    if (_status(column) && value != null) {
       final normalized = display.replaceAll('_', ' ').toLowerCase();
       final color = switch (normalized) {
         final s
             when RegExp(r'pending|await|draft|partial|unpaid').hasMatch(s) =>
-          Colors.orange.shade900,
+          DashboardTones.amber,
         final s when RegExp(r'cancel|fail|reject|refund|expired').hasMatch(s) =>
-          Colors.red.shade800,
+          DashboardTones.rose,
         final s
             when RegExp(r'paid|success|complete|received|delivered|confirmed')
                 .hasMatch(s) =>
-          Colors.teal.shade800,
+          DashboardTones.emerald,
         final s
             when RegExp(r'dispatch|transit|packed|shipped|open').hasMatch(s) =>
-          Colors.indigo,
-        _ => Colors.grey.shade800,
+          AppColors.primary,
+        _ => DashboardTones.muted,
       };
-      return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        decoration: BoxDecoration(
-            color: color.withValues(alpha: .10),
-            borderRadius: BorderRadius.circular(12)),
-        child: Text(
-            normalized.isEmpty
-                ? display
-                : '${normalized[0].toUpperCase()}${normalized.substring(1)}',
-            style: TextStyle(color: color, fontSize: 12)),
+      final label = normalized.isEmpty
+          ? display
+          : '${normalized[0].toUpperCase()}${normalized.substring(1)}';
+      return Align(
+        alignment: Alignment.centerLeft,
+        child: Tooltip(
+          message: label,
+          excludeFromSemantics: true,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+            decoration: BoxDecoration(
+                color: color.withValues(alpha: .10),
+                borderRadius: BorderRadius.circular(20)),
+            child: Text(label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                    color: color, fontSize: 12, fontWeight: FontWeight.w600)),
+          ),
+        ),
       );
     }
-    final monospace = RegExp(r'no$|code|upc|sku', caseSensitive: false)
-        .hasMatch(column.field);
+    final numeric = _numeric(column);
     final date =
         column.format == 'relativeTime' ? DateTime.tryParse('$value') : null;
+    final strong = numeric || primary || _code(column);
     final text = Text(display,
-        textAlign: _numeric(column) ? TextAlign.end : null,
-        style: monospace ? const TextStyle(fontFamily: 'monospace') : null);
-    return date == null
-        ? text
-        : Tooltip(
-            message: date
-                .toUtc()
-                .add(istOffset)
-                .toString()
-                .replaceFirst('Z', ' IST'),
-            child: text);
+        maxLines: _code(column) ? 1 : 2,
+        overflow: TextOverflow.ellipsis,
+        textAlign: numeric ? TextAlign.end : null,
+        style: TextStyle(
+          fontSize: 14,
+          color: strong ? DashboardTones.heading : _body,
+          fontWeight: strong ? FontWeight.w500 : FontWeight.w400,
+        ));
+    final tip = date == null
+        ? (display.length > 40 || _code(column) ? display : null)
+        : date.toUtc().add(istOffset).toString().replaceFirst('Z', ' IST');
+    return tip == null ? text : Tooltip(message: tip, child: text);
   }
 
   Widget _actions(DashboardJson row) {
     final id =
         dashboardText(row[spec.recordIdField]) ?? dashboardText(row['id']);
-    return Wrap(children: [
+    return Wrap(spacing: _actionGap, children: [
       if (id != null)
         for (final action
             in spec.rowActions.where((action) => action.visible(row)))
           if (action.dataApi != null || action.blueprintApi != null)
-            IconButton(
-              tooltip: action.title,
-              onPressed: () => onAction(action, row),
-              icon: Icon(dashboardIcon(
-                  action.icon ?? (action.isPrint ? 'fa-print' : 'fa-eye'))),
+            SizedBox.square(
+              dimension: _actionSize,
+              child: IconButton(
+                tooltip: action.title,
+                visualDensity: VisualDensity.compact,
+                iconSize: 18,
+                color: AppColors.primary,
+                onPressed: () => onAction(action, row),
+                icon: Icon(dashboardIcon(
+                    action.icon ?? (action.isPrint ? 'fa-print' : 'fa-eye'))),
+              ),
             ),
     ]);
   }
 
-  @override
-  Widget build(BuildContext context) {
-    if (rows.isEmpty) return Text(spec.text('emptyMessage') ?? 'Nothing here');
-    final columns =
-        spec.columns.where((column) => !phone || column.mobileDisplay).toList();
-    if (phone) {
-      return Column(children: [
-        for (final row in rows)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 6),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                border: Border.all(color: AppColors.border),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.all(10),
-                child: Column(children: [
-                  for (final column in columns)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 3),
-                      child: Row(children: [
-                        Expanded(
-                            child: Text(column.label,
-                                style: Theme.of(context).textTheme.bodySmall)),
-                        const SizedBox(width: 8),
-                        Flexible(child: _cell(row, column)),
-                      ]),
-                    ),
-                  if (spec.rowActions.isNotEmpty)
-                    Align(
-                        alignment: Alignment.centerRight, child: _actions(row)),
-                ]),
-              ),
+  Widget _stackedRows(List<DashboardColumn> columns) => Column(children: [
+        for (final (index, row) in rows.indexed)
+          Container(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            decoration: BoxDecoration(
+              border: index == 0
+                  ? null
+                  : const Border(
+                      top: BorderSide(color: DashboardTones.divider)),
             ),
+            child: Column(children: [
+              for (final (col, column) in columns.indexed)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: Row(children: [
+                    Expanded(
+                        child: Text(column.label.toUpperCase(),
+                            style: const TextStyle(
+                                fontSize: 11.5,
+                                letterSpacing: .3,
+                                fontWeight: FontWeight.w500,
+                                color: DashboardTones.muted))),
+                    const SizedBox(width: 8),
+                    Flexible(
+                        flex: 2,
+                        child: Align(
+                            alignment: Alignment.centerRight,
+                            child: _cell(row, column, primary: col == 0))),
+                  ]),
+                ),
+              if (spec.rowActions.isNotEmpty)
+                Align(alignment: Alignment.centerRight, child: _actions(row)),
+            ]),
           ),
       ]);
+
+  @override
+  Widget build(BuildContext context) {
+    if (rows.isEmpty) {
+      return DashboardEmpty(spec.text('emptyMessage') ?? 'Nothing here');
     }
+    if (stacked) return _stackedRows(columns);
     final hasActions = spec.rowActions.isNotEmpty;
     if (columns.isEmpty && !hasActions) return const SizedBox.shrink();
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: DataTable(
-        columnSpacing: 20,
-        columns: [
-          for (final column in columns)
-            DataColumn(label: Text(column.label), numeric: _numeric(column)),
-          if (hasActions) const DataColumn(label: Text('Actions')),
-        ],
-        rows: [
-          for (final row in rows)
-            DataRow(cells: [
-              for (final column in columns) DataCell(_cell(row, column)),
-              if (hasActions) DataCell(_actions(row)),
-            ]),
-        ],
-      ),
+    return _table(columns, hasActions);
+  }
+
+  Widget _table(List<DashboardColumn> columns, bool hasActions) {
+    const headPadding = EdgeInsets.fromLTRB(0, 4, 12, 8);
+    const cellPadding = EdgeInsets.fromLTRB(0, 8, 12, 8);
+    const headerStyle = TextStyle(
+        fontSize: 12.5,
+        fontWeight: FontWeight.w500,
+        letterSpacing: .4,
+        color: DashboardTones.muted);
+    // The first free-text column (e.g. product name) reads as the row label.
+    final primaryColumn = columns.indexWhere(_descriptive);
+
+    return Table(
+      defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+      defaultColumnWidth: const _FittedDashboardColumnWidth(),
+      columnWidths: {
+        for (final (index, column) in columns.indexed)
+          if (_descriptive(column))
+            index: const _FittedDashboardColumnWidth(flex: 1),
+        if (hasActions) columns.length: FixedColumnWidth(_actionsWidth(spec)),
+      },
+      children: [
+        TableRow(
+          decoration: const BoxDecoration(
+              border: Border(bottom: BorderSide(color: DashboardTones.line))),
+          children: [
+            for (final column in columns)
+              _tableCell(
+                column,
+                headPadding,
+                Text(column.label.toUpperCase(),
+                    textAlign: _numeric(column) ? TextAlign.end : null,
+                    style: headerStyle),
+              ),
+            if (hasActions)
+              const Padding(
+                  padding: headPadding,
+                  child: Text('ACTIONS',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: headerStyle)),
+          ],
+        ),
+        for (final (index, row) in rows.indexed)
+          TableRow(
+            decoration: index == rows.length - 1
+                ? null
+                : const BoxDecoration(
+                    border: Border(
+                        bottom: BorderSide(color: DashboardTones.divider))),
+            children: [
+              for (final (col, column) in columns.indexed)
+                _tableCell(column, cellPadding,
+                    _cell(row, column, primary: col == primaryColumn)),
+              if (hasActions)
+                Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: _actions(row)),
+            ],
+          ),
+      ],
     );
   }
+}
+
+/// Keeps each column's preferred width while letting the table fit narrow cards.
+class _FittedDashboardColumnWidth extends IntrinsicColumnWidth {
+  const _FittedDashboardColumnWidth({super.flex});
+
+  static const minimumLimit = 72.0;
+
+  @override
+  double minIntrinsicWidth(Iterable<RenderBox> cells, double containerWidth) =>
+      math.min(minimumLimit, super.minIntrinsicWidth(cells, containerWidth));
 }

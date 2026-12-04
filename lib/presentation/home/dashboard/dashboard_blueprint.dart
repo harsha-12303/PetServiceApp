@@ -147,12 +147,24 @@ class DashboardWidget {
   final DashboardAlert? alert;
 
   String get id => text('widgetId') ?? title;
-  String get title => text('displayName') ?? text('widgetId') ?? '';
+  String get title => text('displayName') ?? _humanize(text('widgetId')) ?? '';
   String? get viewAll =>
       dashboardText(dashboardMap(json['viewAll'])['blueprintApi']);
   String? get recordIdField =>
       dashboardText(dashboardMap(json['mappings'])['recordId']);
   String? text(String key) => dashboardText(json[key]);
+}
+
+/// `warehouseActions` / `low_stock` -> `Warehouse Actions` / `Low Stock`.
+String? _humanize(String? id) {
+  if (id == null) return null;
+  final words = id
+      .replaceAllMapped(RegExp(r'([a-z0-9])([A-Z])'), (m) => '${m[1]} ${m[2]}')
+      .split(RegExp(r'[\s_\-]+'))
+      .where((word) => word.isNotEmpty);
+  return words
+      .map((word) => '${word[0].toUpperCase()}${word.substring(1)}')
+      .join(' ');
 }
 
 class DashboardSeries {

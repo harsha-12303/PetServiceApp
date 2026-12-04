@@ -95,6 +95,159 @@ IconData dashboardIcon(String? name) => switch (name?.toLowerCase()) {
       _ => Icons.bar_chart,
     };
 
+/// Dashboard look: light grey page, white panels with hairline borders,
+/// and stat tiles that each carry one soft accent colour.
+abstract final class DashboardTones {
+  static const blue = AppColors.primary;
+  static const violet = Color(0xFF7C3AED);
+  static const sky = Color(0xFF0284C7);
+  static const emerald = Color(0xFF059669);
+  static const amber = Color(0xFFD97706);
+  static const rose = Color(0xFFE11D48);
+
+  static const page = Color(0xFFF5F6F8);
+  static const line = Color(0xFFE5E7EB);
+  static const divider = Color(0xFFEFF1F4);
+  static const heading = Color(0xFF111827);
+  static const muted = Color(0xFF6B7280);
+
+  /// Stat tile / chart series accents, in display order.
+  static const palette = [blue, violet, sky, emerald, amber, rose];
+}
+
+/// Accent for the [index]th tile of a group, so neighbouring tiles differ.
+Color dashboardAccent(int index) =>
+    DashboardTones.palette[index % DashboardTones.palette.length];
+
+class DashboardIconBadge extends StatelessWidget {
+  const DashboardIconBadge(
+      {super.key, required this.icon, required this.color, this.size = 44});
+  final IconData icon;
+  final Color color;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(size >= 40 ? 8 : 6),
+          color: color.withValues(alpha: .10),
+        ),
+        child: Icon(icon, size: size * .48, color: color),
+      );
+}
+
+/// Centered grey message for empty tables and charts.
+class DashboardEmpty extends StatelessWidget {
+  const DashboardEmpty(this.message, {super.key});
+  final String message;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 8),
+        child: Text(message,
+            textAlign: TextAlign.center,
+            style: Theme.of(context)
+                .textTheme
+                .bodyMedium
+                ?.copyWith(color: DashboardTones.muted)),
+      );
+}
+
+Widget _infoTip(String message) => Tooltip(
+    message: message,
+    triggerMode: TooltipTriggerMode.tap,
+    child: Padding(
+        padding: const EdgeInsets.all(4),
+        child: Icon(Icons.info_outline,
+            size: 16, color: DashboardTones.muted.withValues(alpha: .6))));
+
+IconData _widgetIcon(DashboardWidget spec) => switch (spec.type) {
+      'datatable' => Icons.receipt_long_outlined,
+      'chart' => Icons.insights_outlined,
+      'quickactions' => Icons.bolt_outlined,
+      _ => dashboardIcon(spec.text('iconName')),
+    };
+
+/// White panel with an icon + title header and an optional "View all" link.
+class DashboardPanel extends StatelessWidget {
+  const DashboardPanel(
+      {super.key,
+      required this.child,
+      this.title,
+      this.icon = Icons.grid_view_rounded,
+      this.tip,
+      this.onOpen});
+
+  static const contentPadding = EdgeInsets.all(18);
+
+  final Widget child;
+  final String? title;
+  final IconData icon;
+  final String? tip;
+  final VoidCallback? onOpen;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: DashboardTones.line),
+          boxShadow: const [
+            BoxShadow(
+                color: Color(0x0D000000), blurRadius: 3, offset: Offset(0, 1)),
+          ],
+        ),
+        child: Padding(
+          padding: contentPadding,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (title case final title?) ...[
+                Row(children: [
+                  DashboardIconBadge(
+                      icon: icon, color: AppColors.primary, size: 30),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontSize: 16.5,
+                            fontWeight: FontWeight.w600,
+                            color: DashboardTones.heading)),
+                  ),
+                  if (tip case final message?) _infoTip(message),
+                  if (onOpen != null)
+                    TextButton(
+                      onPressed: onOpen,
+                      style: TextButton.styleFrom(
+                        foregroundColor: AppColors.primary,
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        textStyle: const TextStyle(
+                            fontSize: 13.5, fontWeight: FontWeight.w500),
+                      ),
+                      child:
+                          const Row(mainAxisSize: MainAxisSize.min, children: [
+                        Text('View all'),
+                        SizedBox(width: 4),
+                        Icon(Icons.arrow_forward, size: 15),
+                      ]),
+                    ),
+                ]),
+                const SizedBox(height: 16),
+              ],
+              child,
+            ],
+          ),
+        ),
+      );
+}
+
+/// A KPI renders as a stat tile (icon box, uppercase label, coloured value);
+/// every other widget renders inside a [DashboardPanel].
 class DashboardCard extends StatelessWidget {
   const DashboardCard(
       {super.key,
@@ -102,58 +255,90 @@ class DashboardCard extends StatelessWidget {
       required this.child,
       this.tip,
       this.onOpen,
-      this.tint});
+      this.tint,
+      this.accent,
+      this.badge});
 
   final DashboardWidget spec;
   final Widget child;
   final String? tip;
   final VoidCallback? onOpen;
+
+  /// Alert colour, when the blueprint's alertWhen matches.
   final Color? tint;
+
+  /// The tile's own accent colour.
+  final Color? accent;
+
+  /// Shown under a KPI value (e.g. "Needs attention").
+  final Widget? badge;
 
   @override
   Widget build(BuildContext context) {
-    final isKpi = spec.type == 'kpi';
-    final colors = Theme.of(context).colorScheme;
-    return Card.outlined(
-      margin: EdgeInsets.zero,
+    if (spec.type != 'kpi') {
+      return DashboardPanel(
+          title: spec.title,
+          icon: _widgetIcon(spec),
+          tip: tip,
+          onOpen: onOpen,
+          child: child);
+    }
+    final color = tint ?? accent ?? AppColors.primary;
+    final badgeIcon = DashboardIconBadge(
+        icon: dashboardIcon(spec.text('iconName')), color: color);
+    final info = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(spec.title.toUpperCase(),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w500,
+                letterSpacing: .3,
+                color: DashboardTones.muted)),
+        const SizedBox(height: 2),
+        child,
+        if (badge case final badge?)
+          Padding(padding: const EdgeInsets.only(top: 4), child: badge),
+      ],
+    );
+    final infoTip = tip == null ? null : _infoTip(tip!);
+    return Material(
+      color: AppColors.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(8),
+        side: BorderSide(
+            color: tint?.withValues(alpha: .5) ?? DashboardTones.line),
+      ),
       clipBehavior: Clip.antiAlias,
-      color: tint?.withValues(alpha: .07) ?? colors.surface,
       child: InkWell(
-        onTap: isKpi ? onOpen : null,
+        onTap: onOpen,
         child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(children: [
-                if (isKpi) ...[
-                  Icon(dashboardIcon(spec.text('iconName')),
-                      size: 18, color: tint ?? colors.primary),
-                  const SizedBox(width: 6),
-                ],
-                Expanded(
-                    child: Text(spec.title,
-                        style: Theme.of(context).textTheme.titleSmall)),
-                if (tip case final message?)
-                  Tooltip(
-                      message: message,
-                      triggerMode: TooltipTriggerMode.tap,
-                      child: const Padding(
-                          padding: EdgeInsets.all(5),
-                          child: Icon(Icons.info_outline, size: 17))),
-                if (!isKpi && onOpen != null)
-                  TextButton(
-                      onPressed: onOpen, child: const Text('View all ›')),
-              ]),
-              const SizedBox(height: 10),
-              child,
-              if (isKpi && onOpen != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Text('View all ›',
-                      style: TextStyle(color: colors.primary)),
-                ),
-            ],
+          padding: const EdgeInsets.fromLTRB(16, 16, 8, 16),
+          // Narrow tiles (two per row on phones) stack the icon above the
+          // text; wider tiles put it beside, as in the reference layout.
+          child: LayoutBuilder(
+            builder: (context, constraints) => constraints.maxWidth < 200
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                        Row(children: [
+                          badgeIcon,
+                          const Spacer(),
+                          if (infoTip != null) infoTip,
+                        ]),
+                        const SizedBox(height: 10),
+                        info,
+                      ])
+                : Row(children: [
+                    badgeIcon,
+                    const SizedBox(width: 14),
+                    Expanded(child: info),
+                    if (infoTip != null) infoTip,
+                  ]),
           ),
         ),
       ),
@@ -168,13 +353,15 @@ class DashboardKpi extends StatelessWidget {
       this.value,
       this.tip,
       this.error,
-      this.onOpen});
+      this.onOpen,
+      this.accent});
 
   final DashboardWidget spec;
   final Object? value;
   final String? tip;
   final String? error;
   final VoidCallback? onOpen;
+  final Color? accent;
 
   @override
   Widget build(BuildContext context) {
@@ -182,13 +369,13 @@ class DashboardKpi extends StatelessWidget {
         ? spec.alert?.tone
         : null;
     final (color, icon, label) = switch (tone) {
-      'info' => (Colors.indigo, Icons.info_outline, 'To do'),
+      'info' => (AppColors.primary, Icons.info_outline, 'To do'),
       'warning' => (
-          Colors.deepOrange.shade800,
-          Icons.warning_amber,
+          Colors.deepOrange.shade700,
+          Icons.warning_amber_rounded,
           'Needs attention'
         ),
-      'critical' => (Colors.red.shade800, Icons.error_outline, 'Act now'),
+      'critical' => (Colors.red.shade700, Icons.error_outline, 'Act now'),
       _ => (null, null, null),
     };
     final format = spec.text('format') ?? 'number';
@@ -198,34 +385,37 @@ class DashboardKpi extends StatelessWidget {
         : '${DateFormat('d MMM yyyy, h:mm a', 'en_IN').format(_ist(date))} IST';
     final amount = Text(
         dashboardFormat(value, format, currency: spec.text('currency')),
-        style: Theme.of(context)
-            .textTheme
-            .headlineSmall
-            ?.copyWith(fontWeight: FontWeight.w800));
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+            fontSize: 24,
+            height: 1.25,
+            fontWeight: FontWeight.w700,
+            color: color ?? accent ?? AppColors.primary));
     return DashboardCard(
       spec: spec,
       tip: tip,
       tint: color,
+      accent: accent,
       onOpen: onOpen,
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        if (error ?? fullDate case final message?)
-          Tooltip(message: message, child: amount)
-        else
-          amount,
-        if (label != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Wrap(
-                spacing: 4,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Icon(icon, size: 16, color: color),
-                  Text(label,
-                      style:
-                          TextStyle(color: color, fontWeight: FontWeight.w700)),
-                ]),
-          ),
-      ]),
+      badge: label == null
+          ? null
+          : Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(icon, size: 14, color: color),
+              const SizedBox(width: 4),
+              Flexible(
+                child: Text(label,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        color: color,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600)),
+              ),
+            ]),
+      child: switch (error ?? fullDate) {
+        final message? => Tooltip(message: message, child: amount),
+        null => amount,
+      },
     );
   }
 }
@@ -237,14 +427,7 @@ class DashboardChart extends StatelessWidget {
   final DashboardWidget spec;
   final List<DashboardPoint> points;
 
-  static const _palette = [
-    AppColors.primary,
-    Colors.teal,
-    Colors.deepOrange,
-    Colors.indigo,
-    Colors.purple,
-    Colors.blue
-  ];
+  static const _palette = DashboardTones.palette;
 
   String _format(num value, {bool compact = false}) =>
       dashboardFormat(value, spec.text('format') ?? 'number',
@@ -253,35 +436,42 @@ class DashboardChart extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (points.isEmpty || points.every((point) => point.value == 0)) {
-      return Text(spec.text('emptyMessage') ?? 'Nothing to show yet');
+      return DashboardEmpty(spec.text('emptyMessage') ?? 'Nothing to show yet');
     }
     return switch (spec.text('chartType')) {
       'horizontalBar' => _horizontal(),
       'donut' => _donut(),
       'line' => _axisChart(true),
       'bar' => _axisChart(false),
-      _ => Text(spec.text('emptyMessage') ?? 'Nothing to show yet'),
+      _ => DashboardEmpty(spec.text('emptyMessage') ?? 'Nothing to show yet'),
     };
   }
 
   Widget _horizontal() {
     final max = points.map((point) => point.value.abs()).reduce(math.max);
     return Column(children: [
-      for (final point in points)
+      for (final (index, point) in points.indexed)
         Padding(
-          padding: const EdgeInsets.only(bottom: 10),
+          padding: const EdgeInsets.only(bottom: 12),
           child: Tooltip(
             message: '${point.label}: ${_format(point.value)}',
             child: Column(children: [
               Row(children: [
-                Expanded(child: Text(point.label)),
+                Expanded(
+                    child: Text(point.label,
+                        maxLines: 1, overflow: TextOverflow.ellipsis)),
                 const SizedBox(width: 8),
-                Text(_format(point.value))
+                Text(_format(point.value),
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w700, color: AppColors.text))
               ]),
-              const SizedBox(height: 4),
+              const SizedBox(height: 6),
               LinearProgressIndicator(
                   value: point.value.abs() / max,
-                  borderRadius: BorderRadius.circular(4)),
+                  minHeight: 6,
+                  color: _palette[index % _palette.length],
+                  backgroundColor: AppColors.primaryTint,
+                  borderRadius: BorderRadius.circular(8)),
             ]),
           ),
         ),
@@ -292,7 +482,7 @@ class DashboardChart extends StatelessWidget {
     final values = points.where((point) => point.value > 0).toList();
     final sum = values.fold<double>(0, (total, point) => total + point.value);
     if (sum == 0) {
-      return Text(spec.text('emptyMessage') ?? 'Nothing to show yet');
+      return DashboardEmpty(spec.text('emptyMessage') ?? 'Nothing to show yet');
     }
     return Column(children: [
       SizedBox(
@@ -327,7 +517,7 @@ class DashboardChart extends StatelessWidget {
   }
 
   Widget _axisChart(bool line) {
-    const axisStyle = TextStyle(fontSize: 10);
+    const axisStyle = TextStyle(fontSize: 10, color: AppColors.textMuted);
     const tipStyle = TextStyle(color: Colors.white);
     final ticks = math.max(1, (points.length / 6).ceil());
     Widget? axisName(String key) {
@@ -372,6 +562,11 @@ class DashboardChart extends StatelessWidget {
     final maxY =
         points.fold<double>(0, (max, point) => math.max(max, point.value));
     final border = FlBorderData(show: false);
+    final grid = FlGridData(
+      drawVerticalLine: false,
+      getDrawingHorizontalLine: (_) =>
+          FlLine(color: DashboardTones.line, strokeWidth: 1),
+    );
     return SizedBox(
       height: 230,
       child: line
@@ -382,11 +577,31 @@ class DashboardChart extends StatelessWidget {
               maxX: math.max(1, points.length - 1).toDouble(),
               titlesData: titles,
               borderData: border,
+              gridData: grid,
               lineBarsData: [
-                LineChartBarData(color: AppColors.primary, spots: [
-                  for (final (index, point) in points.indexed)
-                    FlSpot(index.toDouble(), point.value),
-                ])
+                LineChartBarData(
+                  color: AppColors.primary,
+                  isCurved: true,
+                  preventCurveOverShooting: true,
+                  barWidth: 2.5,
+                  isStrokeCapRound: true,
+                  dotData: FlDotData(show: points.length <= 12),
+                  belowBarData: BarAreaData(
+                    show: true,
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        AppColors.primary.withValues(alpha: .10),
+                        AppColors.primary.withValues(alpha: 0),
+                      ],
+                    ),
+                  ),
+                  spots: [
+                    for (final (index, point) in points.indexed)
+                      FlSpot(index.toDouble(), point.value),
+                  ],
+                )
               ],
               lineTouchData: LineTouchData(
                   touchTooltipData: LineTouchTooltipData(
@@ -404,10 +619,17 @@ class DashboardChart extends StatelessWidget {
               maxY: maxY,
               titlesData: titles,
               borderData: border,
+              gridData: grid,
               barGroups: [
                 for (final (index, point) in points.indexed)
                   BarChartGroupData(x: index, barRods: [
-                    BarChartRodData(toY: point.value, color: AppColors.primary)
+                    BarChartRodData(
+                      toY: point.value,
+                      width: points.length > 16 ? 8 : 16,
+                      color: AppColors.primary,
+                      borderRadius:
+                          const BorderRadius.vertical(top: Radius.circular(4)),
+                    )
                   ]),
               ],
               barTouchData: BarTouchData(
