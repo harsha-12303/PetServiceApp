@@ -107,6 +107,8 @@ class ModuleRecordForm {
     this.createApi,
     this.resolveCreateApi,
     this.groups = const [],
+    this.details = const {},
+    this.detailsTitle = 'Record details',
     this.multipart = false,
     this.showResetButton = false,
     this.method = 'POST',
@@ -117,6 +119,8 @@ class ModuleRecordForm {
   final String? createApi;
   final String? Function(Map<String, Object?> values)? resolveCreateApi;
   final List<ModuleFormGroup> groups;
+  final Map<String, String> details;
+  final String detailsTitle;
   final bool multipart;
   final bool showResetButton;
   final String method;
@@ -171,6 +175,8 @@ class ModuleFormGroup {
     required this.fields,
     required this.initialRows,
     required this.addLabel,
+    this.detailFields = const [],
+    this.readOnly = false,
     this.helperText,
     this.minItems = 0,
     this.maxItems,
@@ -182,6 +188,8 @@ class ModuleFormGroup {
   final SearchFilterField input;
   final List<ModuleFormField> fields;
   final List<Map<String, Object?>> initialRows;
+  final List<SearchFilterField> detailFields;
+  final bool readOnly;
   final String addLabel;
   final String? helperText;
   final int minItems;
@@ -189,6 +197,29 @@ class ModuleFormGroup {
   final String? uniqueBy;
   final List<String> uniqueTogether;
   final String? singleTrueField;
+
+  bool get isTransferReceipt => input.field == 'receipts';
+}
+
+Map<String, String> formRecordDetails(
+    Iterable<SearchFilterField> fields, Map<String, Object?> record) {
+  final values = record.map((key, value) => MapEntry(key, '${value ?? ''}'));
+  final details = <String, String>{};
+  for (final field in fields) {
+    if (!field.isVisible(values)) continue;
+    final value = record.containsKey(field.field)
+        ? record[field.field]
+        : field.field.split('.').fold<Object?>(
+            record, (parent, key) => parent is Map ? parent[key] : null);
+    if (value is String || value is num || value is bool) {
+      final text = value.toString();
+      details[field.label] = field.options?[text] ?? text;
+    } else if (value is List) {
+      final items = value.where((v) => v is String || v is num || v is bool);
+      if (items.isNotEmpty) details[field.label] = items.join(', ');
+    }
+  }
+  return details;
 }
 
 class AdminRowAction {

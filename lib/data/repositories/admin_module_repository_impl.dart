@@ -628,8 +628,7 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
         ? fields.whereType<Map>().where((entry) =>
             entry['field'] is String &&
             (entry['field'] as String).trim().isNotEmpty &&
-            entry['display'] != false &&
-            (readOnly || entry['editable'] != false))
+            entry['display'] != false)
         : const <Map>[];
     Map? initialRecord = record;
     final formConfig = form is Map ? form : const {};
@@ -658,7 +657,8 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
       };
     }
     bool isGroup(Map entry) =>
-        entry['fieldType']?.toString().toLowerCase() == 'repeatablegroup';
+        entry['fieldType']?.toString().trim().toLowerCase() ==
+        'repeatablegroup';
     final reusesProductEditForm = !isEditing &&
         configuration.item.isProductManagement &&
         !configuration.actions.contains(action);
@@ -668,19 +668,58 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
       'productDetails',
       'hsnCode',
     };
-    final inputs = await Future.wait(
-        entries.where((entry) => !isGroup(entry)).map((entry) => _loadFormField(
-              bearerToken,
-              entry,
-              initialRecord?[entry['field']],
-              optionalForCreate: reusesProductEditForm &&
-                  optionalProductCreateFields.contains(entry['field']),
-            )));
-    final groups = await Future.wait(entries.where(isGroup).map((entry) =>
-        _loadFormGroup(bearerToken, entry, initialRecord?[entry['field']])));
-    if (inputs.isEmpty && groups.isEmpty) {
+    final inputs = await Future.wait([
+      for (final entry in entries)
+        if (!isGroup(entry) && (readOnly || entry['editable'] != false))
+          _loadFormField(
+            bearerToken,
+            entry,
+            initialRecord?[entry['field']],
+            optionalForCreate: reusesProductEditForm &&
+                optionalProductCreateFields.contains(entry['field']),
+          ),
+    ]);
+    final groups = await Future.wait([
+      for (final entry in entries.where(isGroup))
+        if (readOnly ||
+            entry['editable'] != false ||
+            initialRecord?[entry['field']] is List &&
+                (initialRecord![entry['field']] as List).isNotEmpty)
+          _loadFormGroup(bearerToken, entry, initialRecord?[entry['field']]),
+    ]);
+    final isTransferReceipt = initialRecord?['transferNo'] != null &&
+        groups.any((group) => group.isTransferReceipt);
+    const transferFields = {
+      'transferNo': 'Transfer number',
+      'fromLocation': 'From location',
+      'toLocation': 'To location',
+      'status': 'Status',
+      'id': 'Transfer ID',
+    };
+    final detailFields = await Future.wait([
+      if (!readOnly && initialRecord != null)
+        for (final entry in entries)
+          if (!isGroup(entry) &&
+              entry['editable'] == false &&
+              !(isTransferReceipt &&
+                  transferFields.containsKey(entry['field'])))
+            _loadFormDetailField(bearerToken, entry),
+    ]);
+    final details = {
+      if (isTransferReceipt)
+        for (final field in transferFields.entries)
+          if (initialRecord?[field.key] case final value?)
+            if (!inputs.any((input) => input.input.field == field.key))
+              field.value: value.toString(),
+      if (initialRecord != null)
+        ...formRecordDetails(
+            detailFields, Map<String, Object?>.from(initialRecord)),
+    };
+    if (inputs.isEmpty && groups.isEmpty && details.isEmpty) {
       throw const AppException('The form has no editable fields configured.');
     }
+    final displayOnly =
+        readOnly || inputs.isEmpty && groups.every((group) => group.readOnly);
     final explicitMethod = (_link(blueprint['updateMethod']) ??
             _link(formConfig['updateMethod']) ??
             _link(action?['updateMethod']))
@@ -707,7 +746,7 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
           _link(action?['createApi']) ??
           _link(configuration.blueprint['createApi']) ??
           _link(configuration.item.createApi);
-    } else if (readOnly) {
+    } else if (displayOnly) {
       saveApi = null;
     } else if (editAction &&
         (!preferConfiguredSubmit || writeTemplate == null)) {
@@ -724,14 +763,16 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
     return ModuleRecordForm(
       fields: inputs,
       groups: groups,
+      details: details,
+      detailsTitle: isTransferReceipt ? 'Transfer details' : 'Record details',
       // Product forms have image fields, so create AND edit go as multipart.
-      multipart: !readOnly &&
+      multipart: !displayOnly &&
           (configuration.item.isProductManagement ||
               preferConfiguredSubmit &&
                   groups.any((group) => group.fields
                       .any((field) => field.fieldType == 'fileupload'))),
       showResetButton: blueprint['resetButton'] == true,
-      readOnly: readOnly,
+      readOnly: displayOnly,
       // Updates are PATCH (the record URL rejects POST with 405).
       method: !isEditing
           ? 'POST'
@@ -807,21 +848,35 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
     return rule is Map ? rule : entry;
   }
 
+  Future<SearchFilterField> _loadFormDetailField(
+          String bearerToken, Map entry) =>
+      // The saved value can be shown even if its option API is unavailable.
+      _loadSearchField(bearerToken, {...entry, 'api': null});
+
   Future<ModuleFormGroup> _loadFormGroup(
       String bearerToken, Map entry, Object? value) async {
     final rules = _formRules(entry);
-    final children = entry['childFields'];
+    final readOnly = entry['editable'] == false;
+    final rawChildren = entry['childFields'];
+    final children = rawChildren is List
+        ? rawChildren.whereType<Map>().where((child) =>
+            _link(child['field']) != null && child['display'] != false)
+        : const <Map>[];
     final fields = await Future.wait([
-      if (children is List)
-        for (final child in children.whereType<Map>())
-          if (_link(child['field']) != null &&
-              child['display'] != false &&
-              child['editable'] != false)
-            _loadFormField(bearerToken, child, null),
+      for (final child in children)
+        if (!readOnly && child['editable'] != false)
+          _loadFormField(bearerToken, child, null),
+    ]);
+    final detailFields = await Future.wait([
+      for (final child in children)
+        if (readOnly || child['editable'] == false)
+          _loadFormDetailField(bearerToken, child),
     ]);
     return ModuleFormGroup(
       input: await _loadSearchField(bearerToken, entry),
       fields: fields,
+      detailFields: detailFields,
+      readOnly: readOnly,
       initialRows: [
         if (value is List)
           for (final row in value.whereType<Map>())
