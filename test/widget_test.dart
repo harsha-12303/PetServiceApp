@@ -24,6 +24,7 @@ import 'package:petcare_services/domain/usecases/get_products_use_case.dart';
 import 'package:petcare_services/presentation/app.dart';
 import 'package:petcare_services/presentation/home/views/admin_module_screen.dart';
 import 'package:petcare_services/presentation/home/views/module_record_group.dart';
+import 'package:petcare_services/presentation/home/views/module_record_screen.dart';
 import 'package:petcare_services/presentation/shared/widgets/blueprint_search_bar.dart';
 import 'package:petcare_services/presentation/shared/widgets/blueprint_product_card.dart';
 import 'package:petcare_services/presentation/shared/widgets/product_card.dart';
@@ -475,6 +476,251 @@ void main() {
     expect(enabled('Dispatch'), isFalse);
     expect(enabled('Cancel'), isFalse);
     expect(enabled('Receive'), isFalse);
+  });
+
+  testWidgets('Receive shows transfer and receipt details from the API',
+      (tester) async {
+    const item = MenuItem(
+      code: 'receiveStock',
+      name: 'Receive Stock',
+      dataTableBlueprintUrl: '/receive-table',
+    );
+    const transfer = {
+      'id': 59,
+      'transferNo': 'TRF-00000027',
+      'status': 'DISPATCHED',
+    };
+    const receipt = {
+      'upc': '1000000000320',
+      'variantName': 'Purepet Tuna and Salmon Adult Cat Dry Food 1.2 kg',
+      'qtyPending': 50,
+      'qtyReceived': 50,
+      'qtyRejected': 0,
+      'rejectionReason': null,
+      'notes': null,
+    };
+    Object? submitted;
+    final client = MockClient((request) async {
+      final route = '${request.method} ${request.url.path}';
+      if (route == 'POST /transfers/59/receive') {
+        submitted = jsonDecode(request.body);
+        return http.Response('', 204);
+      }
+      final Object payload = switch (route) {
+        'GET /receive-table' => {
+            'dataApi': '/incoming-transfers',
+            'dataGrid': [
+              {'field': 'transferNo', 'displayName': 'Transfer'},
+            ],
+            'rowLevelActions': [
+              {
+                'action': 'receive',
+                'displayName': 'Receive',
+                'blueprintApi': '/receive-form'
+              },
+            ],
+          },
+        'GET /incoming-transfers' => [transfer],
+        'GET /receive-form' => {
+            'dataApi': '/transfers/{id}',
+            'createApi': '/transfers/{id}/receive',
+            'editForm': [
+              {'field': 'transferNo', 'editable': false},
+              {
+                'field': 'receipts',
+                'fieldType': 'repeatableGroup',
+                'displayName': 'Items Received',
+                'childFields': [
+                  {'field': 'upc', 'display': false},
+                  {'field': 'variantName', 'editable': false},
+                  {'field': 'qtyPending', 'editable': false},
+                  {
+                    'field': 'qtyReceived',
+                    'displayName': 'Received',
+                    'rules': [
+                      {'allowValues': 'onlyDigital', 'mandatory': true}
+                    ],
+                  },
+                  {
+                    'field': 'qtyRejected',
+                    'displayName': 'Rejected',
+                    'rules': [
+                      {'allowValues': 'onlyDigital'}
+                    ],
+                  },
+                  {'field': 'notes', 'displayName': 'Notes'},
+                ],
+              },
+            ],
+          },
+        'GET /transfers/59' => {
+            ...transfer,
+            'fromLocation': 'UPL-WH01',
+            'toLocation': 'KPHB-STR01',
+            'receipts': [receipt],
+          },
+        _ => throw StateError('Unexpected request: $route'),
+      };
+      return http.Response(jsonEncode(payload), 200);
+    });
+    final repository =
+        AdminModuleRepositoryImpl((_) async => [], client: client);
+    await tester.pumpWidget(MaterialApp(
+      home: AdminModuleScreen(
+        item: item,
+        load: () => repository.load('token', item),
+        loadRowForm: (config, row, action) => repository.loadCreateForm(
+          'token',
+          config,
+          record: row,
+          rowAction: action,
+        ),
+        createRecord: (form, values) =>
+            repository.createRecord('token', form, values),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Receive'));
+    await tester.pumpAndSettle();
+
+    for (final label in [
+      'Transfer details',
+      'TRF-00000027',
+      'UPL-WH01',
+      'KPHB-STR01',
+      'DISPATCHED',
+      '59',
+      receipt['variantName'] as String,
+      '1000000000320',
+      'Pending quantity',
+    ]) {
+      expect(find.text(label), findsOneWidget);
+    }
+    final save = find.widgetWithText(FilledButton, 'Save');
+    await tester.ensureVisible(save);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(submitted, {
+      'receipts': [receipt]
+    });
+  });
+
+  testWidgets(
+      'Edit forms display configured read-only details and keep the save body',
+      (tester) async {
+    const configuration = AdminModuleConfiguration(
+      item: MenuItem(code: 'stockAdjustment', name: 'Stock Adjustments'),
+      blueprint: {},
+      actions: [],
+    );
+    const row = {'id': 7, 'reference': 'Old reference'};
+    const line = {
+      'upc': '1000000000320',
+      'quantity': 4,
+      'internalCode': 'line-key'
+    };
+    const action =
+        AdminRowAction({'action': 'edit', 'blueprintApi': '/adjustment-form'});
+    Object? submitted;
+    final repository = AdminModuleRepositoryImpl((_) async => [],
+        client: MockClient((request) async {
+      final route = '${request.method} ${request.url.path}';
+      if (route == 'PATCH /adjustments/7') {
+        submitted = jsonDecode(request.body);
+        return http.Response('', 204);
+      }
+      final payload = switch (route) {
+        'GET /adjustment-form' => {
+            'dataApi': '/adjustments/{id}',
+            'editForm': [
+              {
+                'field': 'reference',
+                'displayName': 'Reference',
+                'editable': false
+              },
+              {'field': 'internalCode', 'display': false, 'editable': false},
+              {'field': 'notes', 'displayName': 'Notes'},
+              {
+                'field': 'items',
+                'fieldType': 'repeatableGroup',
+                'displayName': 'Adjustment items',
+                'childFields': [
+                  {'field': 'upc', 'displayName': 'UPC', 'editable': false},
+                  {'field': 'quantity', 'displayName': 'Quantity'},
+                  {
+                    'field': 'internalCode',
+                    'display': false,
+                    'editable': false
+                  },
+                ],
+              },
+              {
+                'field': 'history',
+                'fieldType': 'repeatableGroup',
+                'displayName': 'History',
+                'editable': false,
+                'rules': {'minItems': 2},
+                'childFields': [
+                  {
+                    'field': 'state',
+                    'displayName': 'State',
+                    'fieldType': 'dropdown',
+                    'staticDropDownValues': [
+                      {'state': 'CREATED', 'stateName': 'Created'},
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        'GET /adjustments/7' => {
+            'data': {
+              'reference': 'Adjustment 7',
+              'internalCode': 'root-key',
+              'items': [line],
+              'history': [
+                {'state': 'CREATED'},
+              ],
+            },
+          },
+        _ => throw StateError('Unexpected request: $route'),
+      };
+      return http.Response(jsonEncode(payload), 200);
+    }));
+    await tester.pumpWidget(MaterialApp(
+      home: ModuleRecordScreen(
+        title: 'Edit adjustment',
+        sectionName: 'Stock Adjustments',
+        load: () => repository.loadCreateForm(
+          'token',
+          configuration,
+          record: row,
+          rowAction: action,
+        ),
+        submit: (form, values) =>
+            repository.createRecord('token', form, values),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Adjustment 7'), findsOneWidget);
+    expect(find.text('1000000000320'), findsOneWidget);
+    expect(find.text('Created'), findsOneWidget);
+    expect(find.text('Old reference'), findsNothing);
+    expect(find.text('root-key'), findsNothing);
+    expect(find.text('line-key'), findsNothing);
+    expect(find.text('Add row'), findsOneWidget);
+    await tester.enterText(
+        find.widgetWithText(TextFormField, 'Notes'), 'Recount');
+    final save = find.widgetWithText(FilledButton, 'Save');
+    await tester.ensureVisible(save);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+
+    expect(submitted, {
+      'notes': 'Recount',
+      'items': [line],
+    });
   });
 
   testWidgets('Place order posts the server cart ID and customer details once',

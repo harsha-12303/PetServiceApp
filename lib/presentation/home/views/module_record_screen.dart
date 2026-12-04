@@ -175,6 +175,18 @@ class _ModuleRecordScreenState extends State<ModuleRecordScreen> {
           padding: EdgeInsets.fromLTRB(gutter, columns ? 28 : 16, gutter, 24),
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (form.details.isNotEmpty) ...[
+              _panel(
+                context,
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(form.detailsTitle,
+                      style: Theme.of(context).textTheme.titleLarge),
+                  const SizedBox(height: 10),
+                  ModuleRecordDetails(details: form.details),
+                ]),
+              ),
+              const SizedBox(height: 16),
+            ],
             if (columns)
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,

@@ -1,8 +1,29 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
+import '../../../core/constants/app_colors.dart';
 import '../../../core/network/api_config.dart';
 import '../../../domain/repositories/admin_module_repository.dart';
+
+class ModuleRecordDetails extends StatelessWidget {
+  const ModuleRecordDetails({super.key, required this.details});
+
+  final Map<String, String> details;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return Wrap(spacing: 24, runSpacing: 10, children: [
+      for (final detail in details.entries)
+        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(detail.key,
+              style: text.labelMedium?.copyWith(color: AppColors.textMuted)),
+          Text(detail.value.isEmpty ? '—' : detail.value,
+              style: text.titleSmall),
+        ]),
+    ]);
+  }
+}
 
 class ModuleRecordGroup extends StatefulWidget {
   const ModuleRecordGroup({
@@ -31,6 +52,7 @@ class _ModuleRecordGroupState extends State<ModuleRecordGroup> {
     'webp': 'image/webp',
   };
   bool _picking = false;
+  bool get _enabled => widget.enabled && !widget.group.readOnly;
   late final _rows = widget.group.initialRows
       .map((row) => Map<String, Object?>.of(row))
       .toList();
@@ -121,50 +143,22 @@ class _ModuleRecordGroupState extends State<ModuleRecordGroup> {
   Widget build(BuildContext context) {
     final group = widget.group;
     return FormField<void>(
-      validator: (_) => _validateRows(),
-      onSaved: (_) => widget.onSaved(_payload()),
+      validator: group.readOnly ? null : (_) => _validateRows(),
+      onSaved: group.readOnly ? null : (_) => widget.onSaved(_payload()),
       builder: (state) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(group.input.label,
               style: Theme.of(context).textTheme.titleLarge),
           if (group.helperText case final text?) Text(text),
-          for (final (index, row) in _rows.indexed)
-            Card.outlined(
-              key: ObjectKey(row),
-              margin: const EdgeInsets.only(top: 12),
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(children: [
-                      Expanded(child: Text('Size ${index + 1}')),
-                      if (widget.enabled)
-                        IconButton(
-                          tooltip: 'Remove size ${index + 1}',
-                          onPressed: _rows.length <= group.minItems
-                              ? null
-                              : () => setState(() => _rows.removeAt(index)),
-                          icon: const Icon(Icons.delete_outline),
-                        ),
-                    ]),
-                    for (final field in group.fields)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 12),
-                        child: _buildField(row, field),
-                      ),
-                  ],
-                ),
-              ),
-            ),
+          for (final (index, row) in _rows.indexed) _buildRow(row, index),
           if (state.errorText case final error?)
             Padding(
               padding: const EdgeInsets.only(top: 12),
               child: Text(error,
                   style: TextStyle(color: Theme.of(context).colorScheme.error)),
             ),
-          if (widget.enabled)
+          if (_enabled)
             Align(
               alignment: AlignmentDirectional.centerStart,
               child: TextButton.icon(
@@ -181,6 +175,71 @@ class _ModuleRecordGroupState extends State<ModuleRecordGroup> {
     );
   }
 
+  Widget _buildRow(Map<String, Object?> row, int index) {
+    final group = widget.group;
+    final label = '${group.isTransferReceipt ? 'Item' : 'Size'} ${index + 1}';
+    final variantName =
+        group.isTransferReceipt ? _text(row, 'variantName') : '';
+    final editable = group.fields.map((field) => field.input.field).toSet();
+    const receiptFields = {
+      'upc': 'UPC',
+      'qtyPending': 'Pending quantity',
+      'qtyReceived': 'Received',
+      'qtyRejected': 'Rejected',
+      'rejectionReason': 'Rejection reason',
+      'notes': 'Notes',
+    };
+    final details = {
+      ...formRecordDetails(
+        group.detailFields.where((field) =>
+            !group.isTransferReceipt ||
+            (!receiptFields.containsKey(field.field) &&
+                (field.field != 'variantName' || variantName.isEmpty))),
+        row,
+      ),
+      if (group.isTransferReceipt)
+        for (final field in receiptFields.entries)
+          if (row.containsKey(field.key) && !editable.contains(field.key))
+            field.value: _text(row, field.key),
+    };
+    return Card.outlined(
+      key: ObjectKey(row),
+      margin: const EdgeInsets.only(top: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(children: [
+              Expanded(
+                child: Text(
+                  variantName.isEmpty ? label : variantName,
+                  style: group.isTransferReceipt
+                      ? Theme.of(context).textTheme.titleMedium
+                      : null,
+                ),
+              ),
+              if (_enabled)
+                IconButton(
+                  tooltip: 'Remove ${label.toLowerCase()}',
+                  onPressed: _rows.length <= group.minItems
+                      ? null
+                      : () => setState(() => _rows.removeAt(index)),
+                  icon: const Icon(Icons.delete_outline),
+                ),
+            ]),
+            if (details.isNotEmpty) ModuleRecordDetails(details: details),
+            for (final field in group.fields)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: _buildField(row, field),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildField(Map<String, Object?> row, ModuleFormField field) {
     final name = field.input.field;
     if (field.fieldType == 'checkbox') {
@@ -188,7 +247,7 @@ class _ModuleRecordGroupState extends State<ModuleRecordGroup> {
         title: Text(field.input.label),
         subtitle: field.helperText == null ? null : Text(field.helperText!),
         value: _text(row, name) == 'true',
-        onChanged: !widget.enabled
+        onChanged: !_enabled
             ? null
             : (value) => setState(() {
                   if (value == true && widget.group.singleTrueField == name) {
@@ -252,7 +311,7 @@ class _ModuleRecordGroupState extends State<ModuleRecordGroup> {
           for (final option in options.entries)
             DropdownMenuItem(value: option.key, child: Text(option.value)),
         ],
-        onChanged: !widget.enabled
+        onChanged: !_enabled
             ? null
             : (value) => setState(() {
                   if (value == null || value.isEmpty) {
@@ -271,7 +330,7 @@ class _ModuleRecordGroupState extends State<ModuleRecordGroup> {
     }
     return TextFormField(
       initialValue: _text(row, name),
-      enabled: widget.enabled,
+      enabled: _enabled,
       keyboardType: isPrice || isInteger
           ? TextInputType.numberWithOptions(decimal: isPrice)
           : null,
@@ -353,7 +412,7 @@ class _ModuleRecordGroupState extends State<ModuleRecordGroup> {
   Widget _uploadField(Map<String, Object?> row, ModuleFormField field) {
     final selected = _selectedFiles(row, field);
     final existing = _existingUrls(row, field);
-    final enabled = widget.enabled && !_picking;
+    final enabled = _enabled && !_picking;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -445,7 +504,7 @@ class _ModuleRecordGroupState extends State<ModuleRecordGroup> {
         selected.add(ModuleFormFile(file.name, bytes, _imageTypes[extension]!));
       }
       if (mounted &&
-          widget.enabled &&
+          _enabled &&
           _rows.contains(row) &&
           error == null &&
           selected.isNotEmpty) {
