@@ -3,9 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/network/api_config.dart';
 import '../../../domain/entities/models.dart';
-import '../../../domain/repositories/catalog_repository.dart';
-import '../../../domain/usecases/add_to_cart_use_case.dart';
-import '../../../domain/usecases/get_cart_items_use_case.dart';
+import '../../shared/widgets/product_cart_action.dart';
 import '../viewmodels/cart_view_model.dart';
 import 'checkout_screen.dart';
 
@@ -13,39 +11,32 @@ class CartScreen extends StatefulWidget {
   const CartScreen({
     super.key,
     required this.bearerToken,
-    required this.catalogRepository,
-    this.cartViewModel,
+    required this.cart,
   });
 
   final String bearerToken;
-  final CatalogRepository catalogRepository;
-  final CartViewModel? cartViewModel;
+
+  /// The session's shared cart.
+  final CartViewModel cart;
 
   @override
   State<CartScreen> createState() => _CartScreenState();
 }
 
 class _CartScreenState extends State<CartScreen> {
-  late final CartViewModel _viewModel;
+  CartViewModel get _cart => widget.cart;
 
   @override
   void initState() {
     super.initState();
-    _viewModel = widget.cartViewModel ??
-        CartViewModel(
-          GetCartItemsUseCase(widget.catalogRepository),
-          AddToCartUseCase(widget.catalogRepository),
-          RemoveFromCartUseCase(widget.catalogRepository),
-        );
-    _viewModel.addListener(_refresh);
-    if (widget.cartViewModel == null || _viewModel.errorMessage != null) {
-      _viewModel.load(widget.bearerToken);
-    }
+    _cart.addListener(_refresh);
+    // Always read the cart fresh when the screen opens.
+    _cart.load(widget.bearerToken);
   }
 
   @override
   void dispose() {
-    _viewModel.removeListener(_refresh);
+    _cart.removeListener(_refresh);
     super.dispose();
   }
 
@@ -53,22 +44,29 @@ class _CartScreenState extends State<CartScreen> {
     if (mounted) setState(() {});
   }
 
-  Future<void> _changeQuantity(CartItem item, int quantity) async {
-    final error = await _viewModel.changeQuantity(
-      bearerToken: widget.bearerToken,
-      item: item,
-      quantity: quantity,
-    );
+  Future<void> _run(Future<String?> request) async {
+    final error = await request;
     if (!mounted || error == null) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
+  }
+
+  /// Swipe to delete: true (let the row go) only once the server removed it.
+  Future<bool> _swipeRemove(CartItem item) async {
+    if (_cart.isBusy(item.product)) return false;
+    final error = await _cart.removeLine(widget.bearerToken, item.product);
+    if (!mounted) return false;
+    if (error != null) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(error)));
+    }
+    return error == null && _cart.lineFor(item.product) == null;
   }
 
   Future<void> _openCheckout() async {
     final completed = await Navigator.of(context).push<bool>(MaterialPageRoute(
       builder: (_) => CheckoutScreen(
         bearerToken: widget.bearerToken,
-        catalogRepository: widget.catalogRepository,
-        cartViewModel: _viewModel,
+        cart: _cart,
       ),
     ));
     if (mounted && completed == true) Navigator.of(context).pop(true);
@@ -76,121 +74,156 @@ class _CartScreenState extends State<CartScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final summary = _CartSummary.fromItems(_viewModel.items);
+    final items = _cart.items;
+    final firstLoad = _cart.isLoading && !_cart.hasLoaded;
+    final canCheckout = items.isNotEmpty && !_cart.isUpdating;
     return Scaffold(
       appBar: AppBar(
         title:
             const Text('Cart', style: TextStyle(fontWeight: FontWeight.w800)),
         bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(1),
-          child: Container(height: 1, color: AppColors.border),
+          preferredSize: const Size.fromHeight(2),
+          child: _cart.isLoading && !firstLoad
+              ? const LinearProgressIndicator(minHeight: 2)
+              : Container(height: 1, color: AppColors.border),
         ),
       ),
-      body: _viewModel.isLoading
+      body: firstLoad
           ? const Center(
               child: CircularProgressIndicator(color: AppColors.primary))
-          : _viewModel.errorMessage != null
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Text(_viewModel.errorMessage!,
-                        textAlign: TextAlign.center),
-                  ),
-                )
-              : _viewModel.items.isEmpty
-                  ? const Center(child: Text('Your cart is empty.'))
+          : RefreshIndicator(
+              onRefresh: () => _cart.load(widget.bearerToken),
+              child: items.isEmpty
+                  ? ListView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.all(24),
+                      children: [
+                        const SizedBox(height: 120),
+                        Text(
+                          _cart.errorMessage ?? 'Your cart is empty.',
+                          textAlign: TextAlign.center,
+                        ),
+                      ],
+                    )
                   : ListView(
+                      physics: const AlwaysScrollableScrollPhysics(),
                       padding: const EdgeInsets.fromLTRB(12, 18, 12, 18),
                       children: [
+                        if (_cart.errorMessage case final error?)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: Text(error,
+                                style: const TextStyle(color: _errorRed)),
+                          ),
                         _ItemsCard(
-                          items: _viewModel.items,
-                          summary: summary,
-                          isUpdating: _viewModel.isUpdating,
-                          onIncrease: (item) =>
-                              _changeQuantity(item, item.quantity + 1),
-                          onDecrease: (item) =>
-                              _changeQuantity(item, item.quantity - 1),
+                          items: items,
+                          isUpdating: (item) => _cart.isBusy(item.product),
+                          onIncrease: (item) => _run(
+                              _cart.increase(widget.bearerToken, item.product)),
+                          onDecrease: (item) => _run(
+                              _cart.decrease(widget.bearerToken, item.product)),
+                          onSwipeRemove: _swipeRemove,
                         ),
                         const SizedBox(height: 18),
-                        _BillDetails(total: summary.total),
+                        _BillDetails(cart: _cart),
                       ],
                     ),
-      bottomNavigationBar: _viewModel.items.isEmpty || _viewModel.isLoading
+            ),
+      bottomNavigationBar: items.isEmpty || firstLoad
           ? null
           : SafeArea(
               minimum: const EdgeInsets.fromLTRB(12, 8, 12, 8),
               child: _CheckoutBar(
-                total: summary.total,
-                onCheckout: _openCheckout,
+                total: _cart.payable,
+                onCheckout: canCheckout ? _openCheckout : null,
               ),
             ),
     );
   }
 }
 
+const _errorRed = Color(0xFFB3261E);
+
 class _ItemsCard extends StatelessWidget {
   const _ItemsCard({
     required this.items,
-    required this.summary,
     required this.isUpdating,
     required this.onIncrease,
     required this.onDecrease,
+    required this.onSwipeRemove,
   });
   final List<CartItem> items;
-  final _CartSummary summary;
-  final bool Function(String? upc) isUpdating;
+  final bool Function(CartItem item) isUpdating;
   final ValueChanged<CartItem> onIncrease;
   final ValueChanged<CartItem> onDecrease;
+  final Future<bool> Function(CartItem item) onSwipeRemove;
 
   @override
-  Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.all(18),
-        decoration: _panelDecoration(),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            Container(
-              height: 50,
-              width: 50,
-              alignment: Alignment.center,
+  Widget build(BuildContext context) {
+    final units = items.fold(0, (sum, item) => sum + item.quantity);
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: _panelDecoration(),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Container(
+            height: 50,
+            width: 50,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: AppColors.primaryTint,
+              border: Border.all(color: AppColors.border),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: const Icon(Icons.shopping_bag_outlined,
+                color: AppColors.primary),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Items in cart',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 2),
+              Text('${items.length} products · $units units',
+                  style: const TextStyle(color: AppColors.textMuted)),
+            ]),
+          ),
+        ]),
+        const SizedBox(height: 16),
+        for (var index = 0; index < items.length; index++) ...[
+          Dismissible(
+            key: ValueKey(items[index].lineId),
+            direction: isUpdating(items[index])
+                ? DismissDirection.none
+                : DismissDirection.endToStart,
+            confirmDismiss: (_) => onSwipeRemove(items[index]),
+            background: Container(
+              alignment: Alignment.centerRight,
+              padding: const EdgeInsets.only(right: 20),
               decoration: BoxDecoration(
-                color: AppColors.primaryTint,
-                border: Border.all(color: AppColors.border),
-                borderRadius: BorderRadius.circular(10),
+                color: _errorRed,
+                borderRadius: BorderRadius.circular(8),
               ),
-              child: const Icon(Icons.shopping_bag_outlined,
-                  color: AppColors.primary),
+              child:
+                  const Icon(Icons.delete_outline_rounded, color: Colors.white),
             ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('Items in cart',
-                        style: TextStyle(
-                            fontSize: 18, fontWeight: FontWeight.w800)),
-                    const SizedBox(height: 2),
-                    Text(
-                        '${summary.productCount} products · ${summary.unitCount} units',
-                        style: const TextStyle(color: AppColors.textMuted)),
-                  ]),
-            ),
-          ]),
-          const SizedBox(height: 16),
-          for (var index = 0; index < items.length; index++) ...[
-            _CartItemRow(
+            child: _CartItemRow(
               item: items[index],
-              isUpdating: isUpdating(items[index].product.upc),
+              isUpdating: isUpdating(items[index]),
               onIncrease: () => onIncrease(items[index]),
               onDecrease: () => onDecrease(items[index]),
             ),
-            if (index < items.length - 1)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 14),
-                child: Divider(height: 1, color: AppColors.border),
-              ),
-          ],
-        ]),
-      );
+          ),
+          if (index < items.length - 1)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 14),
+              child: Divider(height: 1, color: AppColors.border),
+            ),
+        ],
+      ]),
+    );
+  }
 }
 
 class _CartItemRow extends StatelessWidget {
@@ -220,9 +253,9 @@ class _CartItemRow extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style:
                   const TextStyle(fontWeight: FontWeight.w600, height: 1.35)),
-          if (product.unitLabel.isNotEmpty) ...[
+          if (_lineDetail(item).isNotEmpty) ...[
             const SizedBox(height: 2),
-            Text(product.unitLabel,
+            Text(_lineDetail(item),
                 style: const TextStyle(
                   color: AppColors.textMuted,
                   fontWeight: FontWeight.w600,
@@ -230,7 +263,7 @@ class _CartItemRow extends StatelessWidget {
           ],
           if (product.price != null) ...[
             const SizedBox(height: 4),
-            Text(_money(_price(product.price)),
+            Text(_money(parseLooseNumber(product.price) ?? 0),
                 style: const TextStyle(
                   color: AppColors.text,
                   fontSize: 18,
@@ -240,55 +273,66 @@ class _CartItemRow extends StatelessWidget {
         ]),
       ),
       const SizedBox(width: 10),
-      _CartQuantityStepper(
+      CartQuantityStepper(
         quantity: item.quantity,
         isUpdating: isUpdating,
         onIncrease: onIncrease,
         onDecrease: onDecrease,
+        height: 44,
+        buttonWidth: 36,
+        countWidth: 38,
+        iconSize: 20,
+        fontSize: 18,
       ),
     ]);
   }
 }
 
 class _BillDetails extends StatelessWidget {
-  const _BillDetails({required this.total});
-  final num total;
+  const _BillDetails({required this.cart});
+  final CartViewModel cart;
 
   @override
-  Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.all(18),
-        decoration: _panelDecoration(),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('Bill details',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 18),
-          Row(children: [
-            const Icon(Icons.receipt_long_outlined, size: 18),
-            const SizedBox(width: 10),
-            const Expanded(child: Text('Items total')),
-            Text(_money(total)),
+  Widget build(BuildContext context) {
+    Widget row(String label, double amount, {bool discount = false}) => Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Row(children: [
+            Expanded(child: Text(label)),
+            Text(discount ? '− ${_money(amount)}' : _money(amount)),
           ]),
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 14),
-            child: Divider(height: 1, color: AppColors.border),
+        );
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: _panelDecoration(),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('Bill details',
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 18),
+        row('Items total', cart.subtotal),
+        for (final charge in cart.charges)
+          row(charge.label, charge.amount, discount: charge.isDiscount),
+        const Padding(
+          padding: EdgeInsets.only(top: 4, bottom: 14),
+          child: Divider(height: 1, color: AppColors.border),
+        ),
+        Row(children: [
+          const Expanded(
+            child: Text('Grand total',
+                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
           ),
-          Row(children: [
-            const Expanded(
-              child: Text('Grand total',
-                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
-            ),
-            Text(_money(total),
-                style:
-                    const TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
-          ]),
+          Text(_money(cart.payable),
+              style:
+                  const TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
         ]),
-      );
+      ]),
+    );
+  }
 }
 
 class _CheckoutBar extends StatelessWidget {
   const _CheckoutBar({required this.total, required this.onCheckout});
   final num total;
-  final VoidCallback onCheckout;
+  final VoidCallback? onCheckout;
 
   @override
   Widget build(BuildContext context) => Container(
@@ -331,74 +375,6 @@ class _CheckoutBar extends StatelessWidget {
       );
 }
 
-class _CartQuantityStepper extends StatelessWidget {
-  const _CartQuantityStepper({
-    required this.quantity,
-    required this.isUpdating,
-    required this.onIncrease,
-    required this.onDecrease,
-  });
-  final int quantity;
-  final bool isUpdating;
-  final VoidCallback onIncrease;
-  final VoidCallback onDecrease;
-
-  @override
-  Widget build(BuildContext context) => Container(
-        constraints: const BoxConstraints(minHeight: 44),
-        decoration: BoxDecoration(
-          color: AppColors.primary,
-          borderRadius: BorderRadius.circular(5),
-        ),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          _StepperButton(
-            icon: Icons.remove,
-            tooltip: 'Decrease quantity',
-            onPressed: isUpdating ? null : onDecrease,
-          ),
-          SizedBox(
-            width: 38,
-            child: Center(
-              child: Text('$quantity',
-                  semanticsLabel: 'Quantity $quantity',
-                  style: const TextStyle(
-                      color: AppColors.onPrimary,
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800)),
-            ),
-          ),
-          _StepperButton(
-            icon: Icons.add,
-            tooltip: 'Increase quantity',
-            onPressed: isUpdating ? null : onIncrease,
-          ),
-        ]),
-      );
-}
-
-class _StepperButton extends StatelessWidget {
-  const _StepperButton({
-    required this.icon,
-    required this.tooltip,
-    required this.onPressed,
-  });
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback? onPressed;
-
-  @override
-  Widget build(BuildContext context) => IconButton(
-        tooltip: tooltip,
-        onPressed: onPressed,
-        color: AppColors.onPrimary,
-        disabledColor: AppColors.onPrimary,
-        visualDensity: VisualDensity.compact,
-        constraints: const BoxConstraints.tightFor(width: 36, height: 44),
-        padding: EdgeInsets.zero,
-        icon: Icon(icon, size: 20),
-      );
-}
-
 class _CartImage extends StatelessWidget {
   const _CartImage({this.url});
   final String? url;
@@ -433,36 +409,22 @@ class _CartImage extends StatelessWidget {
   }
 }
 
-class _CartSummary {
-  const _CartSummary({
-    required this.productCount,
-    required this.unitCount,
-    required this.total,
-  });
-  final int productCount;
-  final int unitCount;
-  final num total;
-
-  factory _CartSummary.fromItems(List<CartItem> items) => _CartSummary(
-        productCount: items.length,
-        unitCount: items.fold(0, (sum, item) => sum + item.quantity),
-        total: items.fold<num>(
-          0,
-          (sum, item) => sum + (_price(item.product.price) * item.quantity),
-        ),
-      );
-}
-
 BoxDecoration _panelDecoration() => BoxDecoration(
       color: AppColors.card,
       border: Border.all(color: AppColors.border),
       borderRadius: BorderRadius.circular(18),
     );
 
-num _price(Object? value) {
-  if (value is num) return value;
-  return num.tryParse('${value ?? ''}'.replaceAll(',', '')) ?? 0;
-}
+/// Variant name and pack size, e.g. "Chicken · 500 g".
+String _lineDetail(CartItem item) => [
+      item.variantName,
+      item.product.unitLabel,
+    ]
+        .whereType<String>()
+        .map((text) => text.trim())
+        .where((text) => text.isNotEmpty)
+        .toSet()
+        .join(' · ');
 
 String _money(num value) {
   final source = value.toStringAsFixed(value == value.roundToDouble() ? 0 : 2);

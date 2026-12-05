@@ -8,7 +8,7 @@ import 'package:flutter/material.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/errors/app_exception.dart';
 import '../../../core/utils/currency_format.dart';
-import '../../../domain/repositories/catalog_repository.dart';
+import '../../../domain/repositories/cart_repository.dart';
 
 /// How the "Scan to pay" screen was left.
 enum UpiPaymentOutcome { paid, cancelled }
@@ -34,12 +34,12 @@ class UpiPaymentScreen extends StatefulWidget {
     required this.amount,
     required this.orderNumber,
     required this.lookupKeys,
-    this.pollInterval = const Duration(seconds: 2),
-    this.paidCloseDelay = const Duration(milliseconds: 700),
+    this.pollInterval = const Duration(milliseconds: 2500),
+    this.paidCloseDelay = const Duration(milliseconds: 1600),
   });
 
   final String bearerToken;
-  final StoreCheckout checkout;
+  final CartRepository checkout;
   final UpiQr qr;
   final num amount;
   final String? orderNumber;
@@ -58,11 +58,12 @@ class _UpiPaymentScreenState extends State<UpiPaymentScreen>
 
   _Phase _phase = _Phase.waiting;
 
-  /// Status keys to try, order number first (the payment-status endpoint
-  /// is keyed by order number).
+  /// Order keys to try, in the checkout reply's order (orderId, id, _id,
+  /// orderNumber, orderNo); the order number alone when there are none.
   late final List<String> _keys = [
-    if (widget.orderNumber case final number?) number,
-    ...widget.lookupKeys.where((key) => key != widget.orderNumber),
+    ...widget.lookupKeys,
+    if (widget.lookupKeys.isEmpty && widget.orderNumber != null)
+      widget.orderNumber!,
   ];
   _StatusNote _note = _StatusNote.none;
   Timer? _pollTimer;
@@ -143,8 +144,7 @@ class _UpiPaymentScreenState extends State<UpiPaymentScreen>
 
   bool get _pastPollWindow {
     final deadline = widget.qr.deadline;
-    return deadline != null &&
-        DateTime.now().isAfter(deadline.add(_pollGrace));
+    return deadline != null && DateTime.now().isAfter(deadline.add(_pollGrace));
   }
 
   // ---- Polling -----------------------------------------------------------
@@ -171,7 +171,7 @@ class _UpiPaymentScreenState extends State<UpiPaymentScreen>
     _checking = true;
     try {
       final status = await widget.checkout
-          .getOrderPaymentStatus(bearerToken: widget.bearerToken, key: key);
+          .fetchPaymentStatus(bearerToken: widget.bearerToken, key: key);
       if (!mounted || !_waiting) return;
       // This key works: use only it from now on.
       _keys
@@ -537,8 +537,8 @@ class _UpiPaymentScreenState extends State<UpiPaymentScreen>
       text = 'Payment received · showing the order';
     } else if (_note == _StatusNote.unavailable) {
       color = _orange;
-      leading = const Icon(Icons.warning_amber_rounded,
-          color: _orange, size: 18);
+      leading =
+          const Icon(Icons.warning_amber_rounded, color: _orange, size: 18);
       text = "Payment can't be checked automatically; check the order in "
           'Orders once the customer has paid';
     } else if (expired) {

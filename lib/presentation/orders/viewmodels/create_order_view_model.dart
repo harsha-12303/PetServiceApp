@@ -2,31 +2,22 @@ import 'package:flutter/foundation.dart';
 
 import '../../../core/errors/app_exception.dart';
 import '../../../domain/entities/models.dart';
-import '../../../domain/repositories/cart_quantity_store.dart';
-import '../../../domain/usecases/add_to_cart_use_case.dart';
 import '../../../domain/usecases/get_products_use_case.dart';
 import '../../../domain/usecases/get_brand_names_use_case.dart';
-import '../../../domain/usecases/get_cart_items_use_case.dart';
 import 'cart_view_model.dart';
 
 class CreateOrderViewModel extends ChangeNotifier {
   CreateOrderViewModel(
     this._getProducts,
-    this._getBrandNames,
-    GetCartItemsUseCase getCartItems,
-    AddToCartUseCase addToCart,
-    RemoveFromCartUseCase removeFromCart,
-    CartQuantityStore cartQuantityStore, {
-    CartViewModel? cartViewModel,
-  })  : _ownsCart = cartViewModel == null,
-        cart = cartViewModel ??
-            CartViewModel(getCartItems, addToCart, removeFromCart,
-                quantityStore: cartQuantityStore);
+    this._getBrandNames, {
+    required this.cart,
+  });
 
   final GetProductsUseCase _getProducts;
   final GetBrandNamesUseCase _getBrandNames;
+
+  /// The session's shared cart.
   final CartViewModel cart;
-  final bool _ownsCart;
 
   bool isLoading = false;
   String? errorMessage;
@@ -58,7 +49,6 @@ class CreateOrderViewModel extends ChangeNotifier {
   }
 
   bool _disposed = false;
-  int quantityFor(String? upc) => cart.quantityFor(upc);
   int get cartItemCount => cart.itemCount;
 
   Future<void> load(String bearerToken) async {
@@ -69,7 +59,7 @@ class CreateOrderViewModel extends ChangeNotifier {
     try {
       final results = await Future.wait([
         _getProducts(bearerToken, filters),
-        if (_ownsCart) cart.load(bearerToken),
+        cart.load(bearerToken),
       ]);
       if (_disposed) return;
       if (request == _productRequest) {
@@ -125,30 +115,5 @@ class CreateOrderViewModel extends ChangeNotifier {
     _disposed = true;
     _productRequest++;
     super.dispose();
-  }
-
-  Future<String?> addProductToCart({
-    required String bearerToken,
-    required String upc,
-  }) =>
-      changeQuantity(
-        bearerToken: bearerToken,
-        upc: upc,
-        quantity: 1,
-      );
-
-  Future<String?> changeQuantity({
-    required String bearerToken,
-    required String upc,
-    required int quantity,
-  }) {
-    final product =
-        products.where((product) => product.upc == upc).firstOrNull ??
-            Product(name: upc, upc: upc);
-    return cart.changeQuantity(
-      bearerToken: bearerToken,
-      item: CartItem(product: product, quantity: quantityFor(upc)),
-      quantity: quantity,
-    );
   }
 }

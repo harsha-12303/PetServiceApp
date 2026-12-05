@@ -380,7 +380,7 @@ class _Receipt extends StatelessWidget {
                 alignment: Alignment.centerLeft,
                 child: FittedBox(
                     fit: BoxFit.scaleDown,
-                    child: Text('petwork',
+                    child: Text('petcited',
                         style: TextStyle(
                             fontSize: 33,
                             fontWeight: FontWeight.w900,
@@ -457,7 +457,7 @@ class _Receipt extends StatelessWidget {
                 textAlign: TextAlign.center,
                 style: const TextStyle(fontSize: 14)),
             const _Rule(dashed: true, before: 9, after: 7),
-            const Text('Thank you for shopping with Petwork!',
+            const Text('Thank you for shopping with PetCited!',
                 textAlign: TextAlign.center, style: TextStyle(fontSize: 12)),
             const Text('This is a computer-generated invoice.',
                 textAlign: TextAlign.center, style: TextStyle(fontSize: 12)),

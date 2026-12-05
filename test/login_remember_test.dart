@@ -3,9 +3,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:petcare_services/data/datasources/saved_credentials_store.dart';
 import 'package:petcare_services/domain/entities/models.dart';
 import 'package:petcare_services/domain/repositories/auth_repository.dart';
-import 'package:petcare_services/domain/repositories/cart_quantity_store.dart';
 import 'package:petcare_services/domain/repositories/catalog_repository.dart';
 import 'package:petcare_services/presentation/app.dart';
+
+import 'support/fake_cart_repository.dart';
 
 class _Auth implements AuthRepository {
   @override
@@ -35,16 +36,11 @@ class _Catalog implements CatalogRepository {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-class _CartStore implements CartQuantityStore {
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
 Future<void> _pump(WidgetTester tester, _Store store) async {
   await tester.pumpWidget(PetCareApp(
     authRepository: _Auth(),
     catalogRepository: _Catalog(),
-    cartQuantityStore: _CartStore(),
+    cartRepository: FakeCartRepository(),
     credentialsStore: store,
   ));
   await tester.pumpAndSettle();
@@ -94,7 +90,7 @@ void main() {
     await tester.enterText(find.byType(TextFormField).last, 'secret');
     await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Welcome to PetWork'), findsNothing);
+    expect(find.textContaining('Welcome to PetCited'), findsNothing);
     expect(find.byIcon(Icons.menu_rounded), findsOneWidget);
     await tester.tap(find.byTooltip('Profile'));
     await tester.pumpAndSettle();

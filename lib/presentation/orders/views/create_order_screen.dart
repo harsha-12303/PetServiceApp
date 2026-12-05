@@ -3,11 +3,8 @@ import 'package:flutter/material.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../domain/entities/models.dart';
 import '../../../domain/repositories/admin_module_repository.dart';
-import '../../../domain/repositories/cart_quantity_store.dart';
 import '../../../domain/repositories/catalog_repository.dart';
-import '../../../domain/usecases/add_to_cart_use_case.dart';
 import '../../../domain/usecases/get_brand_names_use_case.dart';
-import '../../../domain/usecases/get_cart_items_use_case.dart';
 import '../../../domain/usecases/get_products_use_case.dart';
 import 'product_detail_screen.dart';
 import '../../shared/widgets/product_cart_action.dart';
@@ -22,15 +19,15 @@ class CreateOrderScreen extends StatefulWidget {
       {super.key,
       required this.bearerToken,
       required this.catalogRepository,
-      required this.cartQuantityStore,
-      this.cartViewModel,
+      required this.cart,
       this.loadSearchFilters,
       this.drawer,
       this.openInSearchMode = false});
   final String bearerToken;
   final CatalogRepository catalogRepository;
-  final CartQuantityStore cartQuantityStore;
-  final CartViewModel? cartViewModel;
+
+  /// The session's shared cart.
+  final CartViewModel cart;
   final Future<List<SearchFilterField>?> Function()? loadSearchFilters;
   final bool openInSearchMode;
   final Widget? drawer;
@@ -52,11 +49,7 @@ class _CreateOrderScreenState extends State<CreateOrderScreen> {
     _viewModel = CreateOrderViewModel(
       GetProductsUseCase(widget.catalogRepository),
       GetBrandNamesUseCase(widget.catalogRepository),
-      GetCartItemsUseCase(widget.catalogRepository),
-      AddToCartUseCase(widget.catalogRepository),
-      RemoveFromCartUseCase(widget.catalogRepository),
-      widget.cartQuantityStore,
-      cartViewModel: widget.cartViewModel,
+      cart: widget.cart,
     )..addListener(_refresh);
     _viewModel.cart.addListener(_refresh);
     _viewModel.load(widget.bearerToken);
@@ -84,33 +77,9 @@ class _CreateOrderScreenState extends State<CreateOrderScreen> {
     );
   }
 
-  Future<void> _addToCart(Product product) async {
-    final upc = product.upc;
-    if (upc == null || upc.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('This product is unavailable to add.')),
-      );
-      return;
-    }
-    final error = await _viewModel.addProductToCart(
-      bearerToken: widget.bearerToken,
-      upc: upc,
-    );
-    if (!mounted) return;
-    if (error != null) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(error)));
-    }
-  }
-
-  Future<void> _changeQuantity(Product product, int quantity) async {
-    final upc = product.upc;
-    if (upc == null || upc.isEmpty) return;
-    final error = await _viewModel.changeQuantity(
-      bearerToken: widget.bearerToken,
-      upc: upc,
-      quantity: quantity,
-    );
+  /// Add to cart, "+" and "−" all go through the shared cart.
+  Future<void> _run(Future<String?> request) async {
+    final error = await request;
     if (!mounted || error == null) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
   }
@@ -218,7 +187,8 @@ class _CreateOrderScreenState extends State<CreateOrderScreen> {
           maxWideCardWidth: 230,
           itemBuilder: (context, index) {
             final product = _viewModel.products[index];
-            final quantity = _viewModel.quantityFor(product.upc);
+            final cart = _viewModel.cart;
+            final quantity = cart.quantityOf(product);
             return ProductCard(
               product: product,
               onTap: product.upc?.isNotEmpty == true
@@ -227,17 +197,19 @@ class _CreateOrderScreenState extends State<CreateOrderScreen> {
                           product: product,
                           bearerToken: widget.bearerToken,
                           catalogRepository: widget.catalogRepository,
-                          cartViewModel: _viewModel.cart,
+                          cart: cart,
                           onSearchRequested: _openProductSearch,
                         ),
                       ))
                   : null,
               imageAction: ProductCartAction(
                 quantity: quantity,
-                isUpdating: _viewModel.cart.isUpdating(product.upc),
-                onIncrease: () => _changeQuantity(product, quantity + 1),
-                onDecrease: () => _changeQuantity(product, quantity - 1),
-                onAdd: () => _addToCart(product),
+                isUpdating: cart.isBusy(product),
+                onIncrease: () =>
+                    _run(cart.increase(widget.bearerToken, product)),
+                onDecrease: () =>
+                    _run(cart.decrease(widget.bearerToken, product)),
+                onAdd: () => _run(cart.increase(widget.bearerToken, product)),
               ),
             );
           },
@@ -258,8 +230,7 @@ class _CreateOrderScreenState extends State<CreateOrderScreen> {
       builder: (_) => CreateOrderScreen(
         bearerToken: widget.bearerToken,
         catalogRepository: widget.catalogRepository,
-        cartQuantityStore: widget.cartQuantityStore,
-        cartViewModel: _viewModel.cart,
+        cart: widget.cart,
         loadSearchFilters: widget.loadSearchFilters,
         openInSearchMode: true,
       ),
@@ -270,8 +241,7 @@ class _CreateOrderScreenState extends State<CreateOrderScreen> {
     await Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => CartScreen(
         bearerToken: widget.bearerToken,
-        catalogRepository: widget.catalogRepository,
-        cartViewModel: _viewModel.cart,
+        cart: widget.cart,
       ),
     ));
   }

@@ -5,9 +5,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:petcare_services/core/utils/currency_format.dart';
-import 'package:petcare_services/data/datasources/catalog_remote_data_source.dart';
-import 'package:petcare_services/data/repositories/catalog_repository_impl.dart';
+import 'package:petcare_services/data/datasources/cart_remote_data_source.dart';
+import 'package:petcare_services/data/repositories/cart_repository_impl.dart';
 import 'package:petcare_services/domain/entities/store_checkout.dart';
+import 'package:petcare_services/presentation/orders/viewmodels/cart_view_model.dart';
 import 'package:petcare_services/presentation/orders/views/checkout_screen.dart';
 import 'package:petcare_services/presentation/orders/views/upi_payment_screen.dart';
 
@@ -59,10 +60,11 @@ class _Backend {
           : http.Response(
               jsonEncode({'detail': 'Payment already captured'}), cancelStatus);
     }
-    if (request.method == 'GET' && path.endsWith('/payment-status')) {
+    if (request.method == 'GET' && path.startsWith('/orders/api/orders/')) {
+      // GET /orders/api/orders/{key}
       final segments = request.url.pathSegments;
-      expect(segments.take(3), ['orders', 'api', 'orders']);
-      final key = segments[segments.length - 2];
+      expect(segments, hasLength(4));
+      final key = segments.last;
       lookups.add(key);
       final script = statuses[key] ?? const [404];
       final calls = lookups.where((k) => k == key).length;
@@ -71,9 +73,9 @@ class _Backend {
       return http.Response(
           jsonEncode({'orderNumber': key, 'paymentStatus': step}), 200);
     }
-    if (request.method == 'GET' && path.startsWith('/orders/api/orders/')) {
-      fail('Unexpected order request: $path');
-    }
+    expect(request.method, 'GET');
+    expect(path, '/orders/platform/v1/api/cart');
+    expect(request.headers['authorization'], 'Bearer token');
     cartReads++;
     return http.Response(
         jsonEncode({
@@ -103,15 +105,14 @@ Future<void> _settle(WidgetTester tester) async {
 Future<void> _placeOnlineOrder(WidgetTester tester, _Backend backend) async {
   await tester.binding.setSurfaceSize(const Size(400, 900));
   addTearDown(() => tester.binding.setSurfaceSize(null));
-  final catalog =
-      CatalogRepositoryImpl(CatalogRemoteDataSource(client: backend.client));
+  final cart = CartViewModel(
+      CartRepositoryImpl(CartRemoteDataSource(client: backend.client)));
   await tester.pumpWidget(MaterialApp(
     home: Builder(
       builder: (context) => Scaffold(
         body: TextButton(
           onPressed: () => Navigator.of(context).push(MaterialPageRoute(
-            builder: (_) => CheckoutScreen(
-                bearerToken: 'token', catalogRepository: catalog),
+            builder: (_) => CheckoutScreen(bearerToken: 'token', cart: cart),
           )),
           child: const Text('open checkout'),
         ),
@@ -144,7 +145,7 @@ void main() {
   testWidgets('ONLINE checkout shows the QR and closes itself once paid',
       (tester) async {
     final backend = _Backend(statuses: {
-      _orderNumber: [500, 'PENDING', 'PAID'],
+      'ord_1': [500, 'PENDING', 'PAID'],
     });
     await _placeOnlineOrder(tester, backend);
     expect(find.text('Mark as paid'), findsNothing);
@@ -161,24 +162,24 @@ void main() {
     expect(find.textContaining('Expires in'), findsOneWidget);
     expect(find.textContaining('Waiting for payment'), findsOneWidget);
 
-    // No lookups before the first 2 s tick; then one per tick, by order
-    // number first.
+    // No lookups before the first 2.5 s tick; then one per tick, trying
+    // the order keys in the reply's order (orderId first).
     expect(backend.lookups, isEmpty);
-    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(milliseconds: 2500));
     await tester.pump();
-    expect(backend.lookups, [_orderNumber]); // 500 → keep, retry.
+    expect(backend.lookups, ['ord_1']); // 500 → keep the key, retry.
     expect(find.textContaining("Couldn't check the payment status"),
         findsOneWidget);
-    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(milliseconds: 2500));
     await tester.pump();
     expect(backend.lookups, hasLength(2)); // PENDING.
     expect(find.textContaining('Waiting for payment'), findsOneWidget);
     await tester.tap(find.byTooltip('Cancel payment'));
     await tester.pump();
     expect(find.text('Cancel this payment?'), findsOneWidget);
-    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(milliseconds: 2500));
     await tester.pump();
-    expect(backend.lookups, [_orderNumber, _orderNumber, _orderNumber]);
+    expect(backend.lookups, ['ord_1', 'ord_1', 'ord_1']);
 
     expect(find.text('Payment received'), findsOneWidget);
     expect(find.text('Paid ₹1,485'), findsOneWidget);
@@ -186,9 +187,14 @@ void main() {
     expect(find.text('Cancel this payment?'), findsNothing);
     expect(backend.cancels, isEmpty);
 
-    await tester.pump(const Duration(milliseconds: 700));
+    // "Payment received" stays up for about 1.6 s.
+    await tester.pump(const Duration(milliseconds: 1000));
+    expect(find.text('Payment received'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 600));
     await tester.pumpAndSettle();
     expect(find.text('Order placed'), findsOneWidget);
+    // The server emptied the cart; it was read again after checkout.
+    expect(backend.cartReads, greaterThanOrEqualTo(2));
     expect(find.text('Order no. $_orderNumber', findRichText: true),
         findsOneWidget);
     expect(find.text('₹1,485 for Kiran S, paid online (UPI).'), findsOneWidget);
@@ -209,28 +215,28 @@ void main() {
     expect(find.text('open checkout'), findsOneWidget);
   }, variant: const TargetPlatformVariant({TargetPlatform.iOS}));
 
-  testWidgets('Unconfirmed ONLINE checkout without a QR stays unpaid',
+  testWidgets('ONLINE checkout without a QR goes to Order placed',
       (tester) async {
     final backend = _Backend(withQr: false);
     await _placeOnlineOrder(tester, backend);
-    expect(find.text('Order placed'), findsNothing);
-    expect(find.text('open checkout'), findsOneWidget);
-    expect(find.text('The order was created. Payment has not been confirmed.'),
-        findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(find.text('Scan to pay'), findsNothing);
+    expect(find.text('Order placed'), findsOneWidget);
+    expect(backend.lookups, isEmpty);
   });
 
   testWidgets('Stops polling when every lookup key is rejected',
       (tester) async {
     final backend = _Backend(statuses: {
-      _orderNumber: [404],
       'ord_1': [422],
+      _orderNumber: [404],
     });
     await _placeOnlineOrder(tester, backend);
-    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(milliseconds: 2500));
     await tester.pump();
-    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(milliseconds: 2500));
     await tester.pump();
-    expect(backend.lookups, [_orderNumber, 'ord_1']);
+    expect(backend.lookups, ['ord_1', _orderNumber]);
     expect(find.textContaining("Payment can't be checked automatically"),
         findsOneWidget);
     await tester.pump(const Duration(seconds: 30));
@@ -241,7 +247,7 @@ void main() {
   testWidgets('Cancel payment confirms, posts and leaves checkout',
       (tester) async {
     final backend = _Backend(statuses: {
-      _orderNumber: ['PENDING'],
+      'ord_1': ['PENDING'],
     });
     await _placeOnlineOrder(tester, backend);
 
@@ -299,27 +305,35 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  test('payment-status replies in several shapes are understood', () async {
-    final bodies = <String>[
+  test(
+      'payment status is read from paymentStatus, payment_status or '
+      'payment.status of GET /orders/api/orders/{key}', () async {
+    const paid = <String>[
       '{"paymentStatus":"PAID"}',
-      '{"data":{"paymentStatus":"PAID"}}',
+      '{"data":{"paymentStatus":"Success"}}',
       '{"status":200,"data":{"payment_status":"paid"}}',
-      '{"data":"PAID"}',
-      '"PAID"',
-      'PAID',
-      '{"status":"PAID"}',
-      '{"payment":{"status":"CAPTURED"}}',
+      '{"order":{"paymentStatus":"captured"}}',
+      '{"payment":{"status":"COMPLETED"}}',
     ];
-    for (final body in bodies) {
-      final source =
-          CatalogRemoteDataSource(client: MockClient((request) async {
-        expect(request.url.path,
-            '/orders/api/orders/$_orderNumber/payment-status');
+    const notPaid = <String>[
+      '{"paymentStatus":"PENDING"}',
+      // An order's own status is not its payment status.
+      '{"status":"COMPLETED"}',
+      '"PAID"',
+    ];
+    for (final (body, expected) in [
+      for (final body in paid) (body, true),
+      for (final body in notPaid) (body, false),
+    ]) {
+      final source = CartRemoteDataSource(client: MockClient((request) async {
+        expect(request.method, 'GET');
+        expect(request.url.path, '/orders/api/orders/$_orderNumber');
+        expect(request.headers['authorization'], 'Bearer token');
+        expect(request.headers['accept'], 'application/json');
         return http.Response(body, 200);
       }));
-      final status = await source.getOrderPaymentStatus(
-          bearerToken: 'token', key: _orderNumber);
-      expect(isPaidPaymentStatus(status), isTrue, reason: body);
+      final status = await source.fetchPaymentStatus('token', _orderNumber);
+      expect(isPaidPaymentStatus(status), expected, reason: body);
     }
   });
 }

@@ -8,10 +8,9 @@ import '../../../core/errors/app_exception.dart';
 import '../../../core/network/api_config.dart';
 import '../../../core/utils/currency_format.dart';
 import '../../../domain/entities/models.dart';
-import '../../../domain/repositories/catalog_repository.dart';
-import '../../../domain/usecases/add_to_cart_use_case.dart';
-import '../../../domain/usecases/get_cart_items_use_case.dart';
+import '../../../domain/repositories/cart_repository.dart';
 import '../../home/views/thermal_invoice_screen.dart';
+import '../../shared/widgets/product_cart_action.dart';
 import '../viewmodels/cart_view_model.dart';
 import 'upi_payment_screen.dart';
 
@@ -19,19 +18,19 @@ class CheckoutScreen extends StatefulWidget {
   const CheckoutScreen({
     super.key,
     required this.bearerToken,
-    required this.catalogRepository,
-    this.cartViewModel,
+    required this.cart,
   });
   final String bearerToken;
-  final CatalogRepository catalogRepository;
-  final CartViewModel? cartViewModel;
+
+  /// The session's shared cart.
+  final CartViewModel cart;
 
   @override
   State<CheckoutScreen> createState() => _CheckoutScreenState();
 }
 
 class _CheckoutScreenState extends State<CheckoutScreen> {
-  late final CartViewModel _cart;
+  CartViewModel get _cart => widget.cart;
   final _formKey = GlobalKey<FormState>();
   final _name = TextEditingController();
   final _phone = TextEditingController();
@@ -45,14 +44,9 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   @override
   void initState() {
     super.initState();
-    _cart = widget.cartViewModel ??
-        CartViewModel(
-          GetCartItemsUseCase(widget.catalogRepository),
-          AddToCartUseCase(widget.catalogRepository),
-          RemoveFromCartUseCase(widget.catalogRepository),
-        );
     _cart.addListener(_refresh);
-    if (widget.cartViewModel == null) _cart.load(widget.bearerToken);
+    // Prices, quantities and the cart id must be current before checkout.
+    _cart.load(widget.bearerToken);
   }
 
   @override
@@ -67,38 +61,40 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     if (mounted) setState(() {});
   }
 
-  Future<void> _changeQuantity(CartItem item, int quantity) async {
+  void _showError(String message) => ScaffoldMessenger.of(context)
+      .showSnackBar(SnackBar(content: Text(message)));
+
+  Future<void> _run(Future<String?> request) async {
     if (_placingOrder) return;
-    final error = await _cart.changeQuantity(
-      bearerToken: widget.bearerToken,
-      item: item,
-      quantity: quantity,
-    );
-    if (!mounted || error == null) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
+    final error = await request;
+    if (mounted && error != null) _showError(error);
   }
 
   Future<void> _placeOrder() async {
     if (_placingOrder ||
         _orderPlaced ||
         _cart.items.isEmpty ||
-        _cart.updatingUpcs.isNotEmpty ||
+        _cart.isUpdating ||
+        _cart.isLoading ||
         _formKey.currentState?.validate() != true) {
       return;
     }
+    if (_cart.cartId == null) {
+      _showError('The cart has no cart ID, so it cannot be checked out. '
+          'Pull to reload the cart and try again.');
+      return;
+    }
     FocusScope.of(context).unfocus();
-    final catalog = widget.catalogRepository;
     final mode = _paymentMode;
     final name = _name.text.trim();
     final phone = _phone.text.trim();
     final items = List<CartItem>.of(_cart.items);
+    final payable = _cart.payable;
     StoreCheckoutResult? result;
     setState(() => _placingOrder = true);
     try {
-      if (catalog is! StoreCheckout) {
-        throw const AppException('Checkout is unavailable.');
-      }
-      result = await (catalog as StoreCheckout).placeOrder(
+      // Reloads the cart afterwards: the server has emptied it.
+      result = await _cart.checkout(
         bearerToken: widget.bearerToken,
         name: name,
         mobileNumber: phone,
@@ -106,37 +102,28 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       );
     } on Exception catch (error) {
       if (!mounted) return;
-      final message = error is AppException
+      _showError(error is AppException
           ? error.message
-          : 'Could not place the order. Check your connection and try again.';
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(message)));
+          : 'Could not place the order. Check your connection and try again.');
     } finally {
       if (mounted) setState(() => _placingOrder = false);
     }
     if (result == null || !mounted) return;
-    final placed = _PlacedOrder.fromCheckout(result, mode, name, phone, items);
+    final placed =
+        _PlacedOrder.fromCheckout(result, mode, name, phone, items, payable);
     final qr = result.upiQr;
-    if (mode == StorePaymentMode.cash || result.paymentConfirmed) {
+    // CASH, an already paid order, or ONLINE without a QR: order placed.
+    if (mode == StorePaymentMode.cash ||
+        result.paymentConfirmed ||
+        qr == null) {
       setState(() => _placed = placed);
-      await _cart.load(widget.bearerToken);
       return;
     }
-    if (qr == null) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('The order was created. Payment has not been confirmed.'),
-      ));
-      unawaited(_cart.load(widget.bearerToken));
-      await Navigator.of(context).maybePop();
-      return;
-    }
-    // ONLINE with a QR: the server cart is now empty, so refresh it.
-    unawaited(_cart.load(widget.bearerToken));
     final outcome = await Navigator.of(context).push<UpiPaymentOutcome>(
       MaterialPageRoute(
         builder: (_) => UpiPaymentScreen(
           bearerToken: widget.bearerToken,
-          checkout: catalog as StoreCheckout,
+          checkout: _cart.repository,
           qr: qr,
           amount: qr.amount ?? placed.total,
           orderNumber: result!.orderNumber,
@@ -145,13 +132,13 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       ),
     );
     if (!mounted) return;
+    // Paid or cancelled: read the cart from the server again.
+    unawaited(_cart.load(widget.bearerToken));
     if (outcome == UpiPaymentOutcome.paid) {
       setState(() => _placed = placed);
       return;
     }
-    // Cancelled (or left after the QR expired): leave checkout and reload
-    // the cart from the server.
-    unawaited(_cart.load(widget.bearerToken));
+    // Cancelled (or left after the QR expired): leave checkout.
     Navigator.of(context).pop();
   }
 
@@ -174,9 +161,11 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
 
   Widget _orderItemsPanel() => _OrderItemsPanel(
         items: _cart.items,
-        isUpdating: (upc) => _placingOrder || _cart.isUpdating(upc),
-        onIncrease: (item) => _changeQuantity(item, item.quantity + 1),
-        onDecrease: (item) => _changeQuantity(item, item.quantity - 1),
+        isUpdating: (item) => _placingOrder || _cart.isBusy(item.product),
+        onIncrease: (item) =>
+            _run(_cart.increase(widget.bearerToken, item.product)),
+        onDecrease: (item) =>
+            _run(_cart.decrease(widget.bearerToken, item.product)),
       );
 
   Widget _paymentPanel() => _PaymentPanel(
@@ -186,7 +175,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
             : (mode) => setState(() => _paymentMode = mode),
       );
 
-  Widget _content(num total) => LayoutBuilder(builder: (context, constraints) {
+  Widget _content() => LayoutBuilder(builder: (context, constraints) {
         final width = constraints.maxWidth;
         final gutter = _tabletGutter(width);
 
@@ -199,7 +188,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
               const SizedBox(height: 12),
               _orderItemsPanel(),
               const SizedBox(height: 12),
-              _BillPanel(total: total),
+              _BillPanel(cart: _cart),
               const SizedBox(height: 12),
               _paymentPanel(),
             ],
@@ -219,7 +208,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                 child: Column(children: [
                   _orderItemsPanel(),
                   const SizedBox(height: 16),
-                  _BillPanel(total: total),
+                  _BillPanel(cart: _cart),
                   const SizedBox(height: 16),
                   _paymentPanel(),
                 ]),
@@ -234,7 +223,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           const SizedBox(height: 16),
           _orderItemsPanel(),
           const SizedBox(height: 16),
-          _BillPanel(total: total),
+          _BillPanel(cart: _cart),
           const SizedBox(height: 16),
           _paymentPanel(),
         ]);
@@ -243,7 +232,8 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   @override
   Widget build(BuildContext context) {
     if (_placed case final order?) return _OrderPlacedView(order: order);
-    final total = _total(_cart.items);
+    final total = _cart.payable;
+    final firstLoad = _cart.isLoading && !_cart.hasLoaded;
     final footerGutter = _tabletGutter(MediaQuery.sizeOf(context).width);
     return PopScope(
       canPop: !_placingOrder,
@@ -256,15 +246,19 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
             child: Container(height: 1, color: AppColors.border),
           ),
         ),
-        body: _cart.isLoading
+        body: firstLoad
             ? const Center(
                 child: CircularProgressIndicator(color: AppColors.primary))
-            : _cart.errorMessage != null
-                ? Center(child: Text(_cart.errorMessage!))
-                : _cart.items.isEmpty
-                    ? const Center(child: Text('Your cart is empty.'))
-                    : _content(total),
-        bottomNavigationBar: _cart.items.isEmpty || _cart.isLoading
+            : _cart.items.isEmpty
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(_cart.errorMessage ?? 'Your cart is empty.',
+                          textAlign: TextAlign.center),
+                    ),
+                  )
+                : _content(),
+        bottomNavigationBar: _cart.items.isEmpty || firstLoad
             ? null
             : SafeArea(
                 minimum: footerGutter == null
@@ -274,7 +268,8 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                   total: total,
                   isPlacingOrder: _placingOrder,
                   onPlaceOrder: _placingOrder ||
-                          _cart.updatingUpcs.isNotEmpty ||
+                          _cart.isUpdating ||
+                          _cart.isLoading ||
                           _cart.errorMessage != null
                       ? null
                       : _placeOrder,
@@ -317,8 +312,12 @@ class _CustomerDetailsPanel extends StatelessWidget {
       controller: name,
       keyboardType: TextInputType.name,
       formatters: [FilteringTextInputFormatter.allow(_nameCharacters)],
-      validator: (value) =>
-          _letter.hasMatch(value ?? '') ? null : 'Enter a customer name',
+      validator: (value) {
+        final name = value?.trim() ?? '';
+        return name.length >= 2 && _letter.hasMatch(name)
+            ? null
+            : 'Enter a customer name (at least 2 characters)';
+      },
     );
     final phoneField = _input(
       label: 'Mobile number',
@@ -400,7 +399,7 @@ class _OrderItemsPanel extends StatelessWidget {
     required this.onDecrease,
   });
   final List<CartItem> items;
-  final bool Function(String? upc) isUpdating;
+  final bool Function(CartItem item) isUpdating;
   final ValueChanged<CartItem> onIncrease;
   final ValueChanged<CartItem> onDecrease;
 
@@ -417,7 +416,7 @@ class _OrderItemsPanel extends StatelessWidget {
           for (var index = 0; index < items.length; index++) ...[
             _OrderItem(
               item: items[index],
-              isUpdating: isUpdating(items[index].product.upc),
+              isUpdating: isUpdating(items[index]),
               onIncrease: () => onIncrease(items[index]),
               onDecrease: () => onDecrease(items[index]),
             ),
@@ -465,46 +464,58 @@ class _OrderItem extends StatelessWidget {
                   const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
         ]),
       ),
-      _MiniStepper(
+      CartQuantityStepper(
         quantity: item.quantity,
         isUpdating: isUpdating,
         onIncrease: onIncrease,
         onDecrease: onDecrease,
+        height: 28,
+        buttonWidth: 25,
+        countWidth: 22,
+        iconSize: 14,
+        fontSize: 11,
+        radius: 4,
       ),
     ]);
   }
 }
 
 class _BillPanel extends StatelessWidget {
-  const _BillPanel({required this.total});
-  final num total;
+  const _BillPanel({required this.cart});
+  final CartViewModel cart;
 
   @override
-  Widget build(BuildContext context) => _Panel(
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('Bill details',
-              style: TextStyle(fontWeight: FontWeight.w800)),
-          const SizedBox(height: 12),
-          Row(children: [
-            const Icon(Icons.receipt_long_outlined, size: 15),
-            const SizedBox(width: 8),
-            const Expanded(
-                child: Text('Items total', style: TextStyle(fontSize: 12))),
-            Text(_money(total), style: const TextStyle(fontSize: 12)),
+  Widget build(BuildContext context) {
+    Widget row(String label, double amount, {bool discount = false}) => Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Row(children: [
+            Expanded(child: Text(label, style: const TextStyle(fontSize: 12))),
+            Text(discount ? '− ${_money(amount)}' : _money(amount),
+                style: const TextStyle(fontSize: 12)),
           ]),
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 10),
-            child: Divider(height: 1, color: AppColors.border),
-          ),
-          Row(children: [
-            const Expanded(
-                child: Text('Grand total',
-                    style: TextStyle(fontWeight: FontWeight.w800))),
-            Text(_money(total),
-                style: const TextStyle(fontWeight: FontWeight.w800)),
-          ]),
+        );
+    return _Panel(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('Bill details',
+            style: TextStyle(fontWeight: FontWeight.w800)),
+        const SizedBox(height: 12),
+        row('Items total', cart.subtotal),
+        for (final charge in cart.charges)
+          row(charge.label, charge.amount, discount: charge.isDiscount),
+        const Padding(
+          padding: EdgeInsets.only(top: 2, bottom: 10),
+          child: Divider(height: 1, color: AppColors.border),
+        ),
+        Row(children: [
+          const Expanded(
+              child: Text('Grand total',
+                  style: TextStyle(fontWeight: FontWeight.w800))),
+          Text(_money(cart.payable),
+              style: const TextStyle(fontWeight: FontWeight.w800)),
         ]),
-      );
+      ]),
+    );
+  }
 }
 
 class _PaymentPanel extends StatelessWidget {
@@ -601,15 +612,20 @@ class _PlacedOrder {
     required this.receipt,
   });
 
-  factory _PlacedOrder.fromCheckout(StoreCheckoutResult result,
-      StorePaymentMode mode, String name, String phone, List<CartItem> items) {
+  factory _PlacedOrder.fromCheckout(
+      StoreCheckoutResult result,
+      StorePaymentMode mode,
+      String name,
+      String phone,
+      List<CartItem> items,
+      num payable) {
     final order = result.order;
     final customer = _text(order['customerName']) ?? name;
     final payment = result.paymentMode ?? mode;
     final total = num.tryParse(
             '${order['grandTotal'] ?? order['totalAmount'] ?? order['billTotal'] ?? ''}') ??
         result.upiQr?.amount ??
-        _total(items);
+        payable;
     final receiptItems = order['items'];
     return _PlacedOrder(
       orderNumber: result.orderNumber,
@@ -861,55 +877,6 @@ class _PanelHeader extends StatelessWidget {
       ]);
 }
 
-class _MiniStepper extends StatelessWidget {
-  const _MiniStepper(
-      {required this.quantity,
-      required this.isUpdating,
-      required this.onIncrease,
-      required this.onDecrease});
-  final int quantity;
-  final bool isUpdating;
-  final VoidCallback onIncrease;
-  final VoidCallback onDecrease;
-  @override
-  Widget build(BuildContext context) => Container(
-        height: 28,
-        decoration: BoxDecoration(
-            color: AppColors.primary, borderRadius: BorderRadius.circular(4)),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          _StepButton(
-              icon: Icons.remove, onPressed: isUpdating ? null : onDecrease),
-          SizedBox(
-            width: 22,
-            child: Center(
-              child: Text('$quantity',
-                  style: const TextStyle(
-                      color: AppColors.onPrimary,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800)),
-            ),
-          ),
-          _StepButton(
-              icon: Icons.add, onPressed: isUpdating ? null : onIncrease),
-        ]),
-      );
-}
-
-class _StepButton extends StatelessWidget {
-  const _StepButton({required this.icon, required this.onPressed});
-  final IconData icon;
-  final VoidCallback? onPressed;
-  @override
-  Widget build(BuildContext context) => IconButton(
-        onPressed: onPressed,
-        color: AppColors.onPrimary,
-        disabledColor: AppColors.onPrimary,
-        constraints: const BoxConstraints.tightFor(width: 25, height: 28),
-        padding: EdgeInsets.zero,
-        icon: Icon(icon, size: 14),
-      );
-}
-
 class _ProductImage extends StatelessWidget {
   const _ProductImage({this.url});
   final String? url;
@@ -937,13 +904,7 @@ class _ProductImage extends StatelessWidget {
   }
 }
 
-num _price(Object? value) {
-  if (value is num) return value;
-  return num.tryParse('${value ?? ''}'.replaceAll(',', '')) ?? 0;
-}
-
-num _total(List<CartItem> items) => items.fold<num>(
-    0, (sum, item) => sum + (_price(item.product.price) * item.quantity));
+num _price(Object? value) => parseLooseNumber(value) ?? 0;
 
 String _money(num value) =>
     '\u20B9${value.toStringAsFixed(value == value.roundToDouble() ? 0 : 2)}';

@@ -3,29 +3,20 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:petcare_services/data/mappers/product_record_mapper.dart';
 import 'package:petcare_services/domain/entities/models.dart';
 import 'package:petcare_services/domain/repositories/catalog_repository.dart';
+import 'package:petcare_services/presentation/orders/viewmodels/cart_view_model.dart';
 import 'package:petcare_services/presentation/orders/views/product_detail_screen.dart';
+
+import 'support/fake_cart_repository.dart';
 
 class _Catalog implements CatalogRepository {
   _Catalog(this.detail);
   final Product detail;
-  final added = <String>[];
+  final cart = FakeCartRepository();
 
   @override
   Future<Product> getProductDetail(
           {required String bearerToken, required String upc}) async =>
       detail;
-  @override
-  Future<void> addToCart(
-          {required String bearerToken,
-          required String upc,
-          required int quantity}) async =>
-      added.add(upc);
-  @override
-  Future<List<CartItem>> getCartItems({required String bearerToken}) async =>
-      const [];
-  @override
-  Future<void> removeFromCart(
-      {required String bearerToken, required String upc}) async {}
   @override
   Future<List<Product>> getProducts(
           {required String bearerToken,
@@ -47,6 +38,7 @@ Future<_Catalog> _open(WidgetTester tester, Product detail) async {
       product: Product(name: detail.name, upc: 'V1'),
       bearerToken: 't',
       catalogRepository: catalog,
+      cart: CartViewModel(catalog.cart),
     ),
   ));
   await tester.pumpAndSettle();
@@ -55,10 +47,8 @@ Future<_Catalog> _open(WidgetTester tester, Product detail) async {
 
 void main() {
   testWidgets('short description: no More button', (tester) async {
-    await _open(
-        tester,
-        const Product(
-            name: 'Kibble', upc: 'V1', description: 'Two\nlines.'));
+    await _open(tester,
+        const Product(name: 'Kibble', upc: 'V1', description: 'Two\nlines.'));
     expect(find.text('About this product'), findsOneWidget);
     expect(find.text('More'), findsNothing);
   });
@@ -117,6 +107,7 @@ void main() {
           },
           {
             'upc': '2000000000038',
+            'variantId': 'VAR-3KG',
             'unitSize': '3',
             'unitType': 'kg',
             'finalPrice': 1200,
@@ -136,6 +127,7 @@ void main() {
 
     await tester.tap(find.text('Add +'));
     await tester.pumpAndSettle();
-    expect(catalog.added, ['2000000000038']);
+    // The pack's variant id identifies the line, not its UPC.
+    expect(catalog.cart.requests, contains('POST variantId:VAR-3KG 1'));
   });
 }

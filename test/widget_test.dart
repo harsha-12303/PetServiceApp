@@ -7,25 +7,27 @@ import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:petcare_services/core/errors/app_exception.dart';
 import 'package:petcare_services/core/network/api_config.dart';
 import 'package:petcare_services/data/datasources/auth_remote_data_source.dart';
+import 'package:petcare_services/data/datasources/cart_remote_data_source.dart';
 import 'package:petcare_services/data/datasources/catalog_remote_data_source.dart';
 import 'package:petcare_services/data/repositories/admin_module_repository_impl.dart';
 import 'package:petcare_services/data/repositories/auth_repository_impl.dart';
+import 'package:petcare_services/data/repositories/cart_repository_impl.dart';
 import 'package:petcare_services/data/repositories/catalog_repository_impl.dart';
-import 'package:petcare_services/domain/repositories/cart_quantity_store.dart';
 import 'package:petcare_services/domain/repositories/admin_module_repository.dart';
 import 'package:petcare_services/domain/entities/models.dart';
 import 'package:petcare_services/domain/repositories/auth_repository.dart';
+import 'package:petcare_services/domain/repositories/cart_repository.dart';
 import 'package:petcare_services/domain/repositories/catalog_repository.dart';
-import 'package:petcare_services/domain/usecases/add_to_cart_use_case.dart';
 import 'package:petcare_services/domain/usecases/get_brand_names_use_case.dart';
-import 'package:petcare_services/domain/usecases/get_cart_items_use_case.dart';
 import 'package:petcare_services/domain/usecases/get_products_use_case.dart';
 import 'package:petcare_services/presentation/app.dart';
 import 'package:petcare_services/presentation/home/views/admin_module_screen.dart';
 import 'package:petcare_services/presentation/home/views/module_record_group.dart';
 import 'package:petcare_services/presentation/home/views/module_record_screen.dart';
+import 'package:petcare_services/presentation/home/views/record_form_layout.dart';
 import 'package:petcare_services/presentation/shared/widgets/blueprint_search_bar.dart';
 import 'package:petcare_services/presentation/shared/widgets/blueprint_product_card.dart';
 import 'package:petcare_services/presentation/shared/widgets/product_card.dart';
@@ -36,6 +38,8 @@ import 'package:petcare_services/presentation/orders/views/product_detail_screen
 import 'package:petcare_services/presentation/orders/views/create_order_screen.dart';
 import 'package:petcare_services/presentation/orders/views/checkout_screen.dart';
 import 'package:petcare_services/presentation/orders/views/cart_screen.dart';
+
+import 'support/fake_cart_repository.dart';
 
 void main() {
   testWidgets('phone quick dropdowns share a row beside Filters',
@@ -724,8 +728,7 @@ void main() {
     expect(find.text('root-key'), findsNothing);
     expect(find.text('line-key'), findsNothing);
     expect(find.text('Add row'), findsOneWidget);
-    await tester.enterText(
-        find.widgetWithText(TextFormField, 'Notes'), 'Recount');
+    await tester.enterText(_formField('Notes'), 'Recount');
     final save = find.widgetWithText(FilledButton, 'Save');
     await tester.ensureVisible(save);
     await tester.tap(save);
@@ -742,9 +745,10 @@ void main() {
     final writes = <http.Request>[];
     final orderResponse = Completer<http.Response>();
     var cartReads = 0;
-    final catalog = CatalogRepositoryImpl(CatalogRemoteDataSource(
+    final cart = CartViewModel(CartRepositoryImpl(CartRemoteDataSource(
       client: MockClient((request) async {
         expect(request.headers['authorization'], 'Bearer token');
+        expect(request.headers['accept'], 'application/json');
         if (request.method == 'POST') {
           writes.add(request);
           return orderResponse.future;
@@ -768,15 +772,14 @@ void main() {
             }),
             200);
       }),
-    ));
+    )));
     await tester.pumpWidget(MaterialApp(
       home: Builder(
         builder: (context) => Scaffold(
           appBar: AppBar(title: const Text('Products')),
           body: TextButton(
             onPressed: () => Navigator.of(context).push<bool>(MaterialPageRoute(
-              builder: (_) =>
-                  CartScreen(bearerToken: 'token', catalogRepository: catalog),
+              builder: (_) => CartScreen(bearerToken: 'token', cart: cart),
             )),
             child: const Text('Open cart'),
           ),
@@ -791,7 +794,8 @@ void main() {
     await tester.tap(placeOrder);
     await tester.pumpAndSettle();
     expect(writes, isEmpty);
-    expect(find.text('Enter a customer name'), findsOneWidget);
+    expect(find.text('Enter a customer name (at least 2 characters)'),
+        findsOneWidget);
     final fields = find.byType(TextFormField);
     await tester.enterText(fields.first, ' Kiran S ');
     await tester.enterText(fields.last, '9845012345');
@@ -861,7 +865,7 @@ void main() {
         ),
       ];
     await tester.pumpWidget(MaterialApp(
-      home: CheckoutScreen(bearerToken: 'token', catalogRepository: catalog),
+      home: CheckoutScreen(bearerToken: 'token', cart: CartViewModel(catalog)),
     ));
     await tester.pumpAndSettle();
     final fields = find.byType(TextFormField);
@@ -880,7 +884,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('9876543210'), findsOneWidget);
     expect(find.text('Enter a 10-digit mobile number'), findsNothing);
-    expect(find.text('Enter a customer name'), findsOneWidget);
+    expect(find.text('Enter a customer name (at least 2 characters)'),
+        findsOneWidget);
 
     await tester.binding.setSurfaceSize(const Size(1200, 800));
     await tester.pumpAndSettle();
@@ -1318,8 +1323,10 @@ void main() {
     await tester.tap(find.text('Dog'));
     await tester.pumpAndSettle();
     expect(find.text('Kitten'), findsNothing);
+    await tester.ensureVisible(find.text('Puppy'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Puppy'));
-    final priceField = find.widgetWithText(TextFormField, 'Price');
+    final priceField = _formField('Price');
     await tester.ensureVisible(priceField);
     await tester.enterText(priceField, '90.5');
     final save = find.widgetWithText(FilledButton, 'Save');
@@ -1430,7 +1437,7 @@ void main() {
     await tester.pumpWidget(PetCareApp(
       authRepository: _FakeAuthRepository(),
       catalogRepository: _FakeCatalogRepository(),
-      cartQuantityStore: _FakeCartQuantityStore(),
+      cartRepository: FakeCartRepository(),
       adminModuleRepository: repository,
       initialSession: const AppSession(
         tokens:
@@ -1772,7 +1779,7 @@ void main() {
     await tester.pumpWidget(PetCareApp(
       authRepository: _FakeAuthRepository(),
       catalogRepository: _FakeCatalogRepository(),
-      cartQuantityStore: _FakeCartQuantityStore(),
+      cartRepository: FakeCartRepository(),
       adminModuleRepository: repository,
       initialSession: const AppSession(
         tokens:
@@ -2119,8 +2126,13 @@ void main() {
     await catalog.getProducts(
         bearerToken: 'token', filters: const ProductFilters(query: 'k'));
     await catalog.getProductDetail(bearerToken: 'token', upc: 'DOG-001');
-    await catalog.addToCart(bearerToken: 'token', upc: 'DOG-001', quantity: 1);
-    await catalog.getCartItems(bearerToken: 'token');
+    final cart = CartRepositoryImpl(CartRemoteDataSource(client: client))
+        .forModule(configuration);
+    await cart.setQuantity(
+        bearerToken: 'token',
+        line: const CartLineId.upc('DOG-001'),
+        quantity: 1);
+    await cart.fetchCart(bearerToken: 'token');
     expect(requests, [
       'GET /order-table',
       'GET /order-search',
@@ -2565,7 +2577,7 @@ void main() {
     var cartRecords = <Map<String, dynamic>>[];
     final client = MockClient((request) async {
       requests.add('${request.method} ${request.url.path}');
-      if (request.url.path.startsWith('/orders/api/storecart/')) {
+      if (request.method == 'DELETE') {
         cartRecords = [];
         return http.Response('', 204);
       }
@@ -2674,7 +2686,8 @@ void main() {
         cartCatalogFor:
             CatalogRepositoryImpl(CatalogRemoteDataSource(client: client))
                 .forModule,
-        cartQuantityStore: _FakeCartQuantityStore(),
+        cart: CartViewModel(
+            CartRepositoryImpl(CartRemoteDataSource(client: client))),
       ),
     ));
     await tester.pumpAndSettle();
@@ -2712,12 +2725,17 @@ void main() {
     await tester.pumpAndSettle();
     expect(cartBodies.last, {'upc': '2000000000243', 'quantity': 2});
     expect(_cartBadge('2'), findsOneWidget);
-    // Down to 0 removes the whole line from the store cart.
+    // "−" sends the new total; at 1 it turns into a trash icon that
+    // removes the line with DELETE {CART_API}/{upc} (never POST 0).
     await tester.tap(find.byTooltip('Decrease quantity'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Decrease quantity'));
+    expect(cartBodies.last, {'upc': '2000000000243', 'quantity': 1});
+    expect(find.byTooltip('Decrease quantity'), findsNothing);
+    await tester.tap(find.byTooltip('Remove from cart'));
     await tester.pumpAndSettle();
-    expect(requests.last, 'DELETE /orders/api/storecart/2000000000243');
+    expect(requests,
+        contains('DELETE /orders/platform/v1/api/cart/2000000000243'));
+    expect(cartBodies.where((body) => (body as Map)['quantity'] == 0), isEmpty);
     expect(find.text('Add +'), findsOneWidget);
     expect(find.byTooltip('Cart'), findsOneWidget);
     expect(_cartBadge(''), findsNothing);
@@ -2788,7 +2806,7 @@ void main() {
       home: CreateOrderScreen(
         bearerToken: 'token',
         catalogRepository: catalog,
-        cartQuantityStore: _FakeCartQuantityStore(),
+        cart: CartViewModel(catalog),
         loadSearchFilters: () => repository.loadSearchFilters(
           'token',
           const MenuItem(
@@ -2883,7 +2901,7 @@ void main() {
     await tester.pumpWidget(PetCareApp(
       authRepository: auth,
       catalogRepository: _FakeCatalogRepository(),
-      cartQuantityStore: _FakeCartQuantityStore(),
+      cartRepository: FakeCartRepository(),
       adminModuleRepository:
           AdminModuleRepositoryImpl(auth.getMenuItems, client: client),
       initialSession: const AppSession(
@@ -2939,7 +2957,7 @@ void main() {
       home: CreateOrderScreen(
         bearerToken: 'token',
         catalogRepository: catalog,
-        cartQuantityStore: _FakeCartQuantityStore(),
+        cart: CartViewModel(catalog),
       ),
     ));
     await tester.pumpAndSettle();
@@ -2971,7 +2989,7 @@ void main() {
       home: CreateOrderScreen(
         bearerToken: 'token',
         catalogRepository: catalog,
-        cartQuantityStore: _FakeCartQuantityStore(),
+        cart: CartViewModel(catalog),
       ),
     ));
     await tester.pumpAndSettle();
@@ -2997,7 +3015,8 @@ void main() {
     expect(find.text('Treats'), findsOneWidget);
   });
 
-  testWidgets('a pending details add updates the catalog and cart count',
+  testWidgets(
+      'a pending details add shows a loader and counts only once confirmed',
       (tester) async {
     final pendingAdd = Completer<void>();
     final catalog = _FakeCatalogRepository()
@@ -3007,7 +3026,7 @@ void main() {
       home: CreateOrderScreen(
         bearerToken: 'token',
         catalogRepository: catalog,
-        cartQuantityStore: _FakeCartQuantityStore(),
+        cart: CartViewModel(catalog),
       ),
     ));
     await tester.pumpAndSettle();
@@ -3019,19 +3038,32 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Add +'));
     await tester.pump();
-    expect(find.text('Cart (1)'), findsOneWidget);
-    expect(find.text('1'), findsOneWidget);
+    // Not counted until the server confirms; the button shows a loader.
+    expect(find.text('Cart'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(catalog.cartUpdates, [
+      {'upc': '2000000000243', 'quantity': 1},
+    ]);
 
+    // The product card shares the same state: busy there too, and a second
+    // tap sends nothing.
     await tester.pageBack();
-    await tester.pumpAndSettle();
-    expect(find.text('Cart (1)'), findsOneWidget);
-    expect(find.text('1'), findsOneWidget);
-    expect(find.text('Add +'), findsNothing);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(ProductDetailScreen), findsNothing);
+    expect(find.text('Cart'), findsOneWidget);
+    final add = find.byType(FilledButton).first;
+    expect(tester.widget<FilledButton>(add).onPressed, isNull);
+    await tester.tap(add, warnIfMissed: false);
+    expect(catalog.cartUpdates, hasLength(1));
 
+    final readsBefore = catalog.cartReads;
     pendingAdd.completeError(Exception('Cart update rejected'));
     await tester.pumpAndSettle();
     expect(find.text('Cart'), findsOneWidget);
     expect(find.text('Add +'), findsOneWidget);
+    // A failed request reloads the cart from the server.
+    expect(catalog.cartReads, greaterThan(readsBefore));
   });
 
   testWidgets('wide product details scroll independently of the gallery',
@@ -3052,6 +3084,7 @@ void main() {
         ),
         bearerToken: 'token',
         catalogRepository: _FakeCatalogRepository(),
+        cart: CartViewModel(FakeCartRepository()),
       ),
     ));
     await tester.pumpAndSettle();
@@ -3109,25 +3142,25 @@ void main() {
     expect(specificationLabel, findsOneWidget);
   });
 
-  testWidgets('signs in and opens PetWork navigation', (tester) async {
+  testWidgets('signs in and opens PetCited navigation', (tester) async {
     await tester.pumpWidget(PetCareApp(
       authRepository: _FakeAuthRepository(),
       catalogRepository: _FakeCatalogRepository(),
-      cartQuantityStore: _FakeCartQuantityStore(),
+      cartRepository: FakeCartRepository(),
     ));
     await tester.enterText(
         find.byType(TextFormField).first, 'admin@example.com');
     await tester.enterText(find.byType(TextFormField).last, 'password123');
     await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
     await tester.pumpAndSettle();
-    expect(find.text('PetWork'), findsOneWidget);
+    expect(find.text('PetCited'), findsOneWidget);
   });
 
   testWidgets('logs out from the drawer to the sign-in screen', (tester) async {
     await tester.pumpWidget(PetCareApp(
       authRepository: _FakeAuthRepository(),
       catalogRepository: _FakeCatalogRepository(),
-      cartQuantityStore: _FakeCartQuantityStore(),
+      cartRepository: FakeCartRepository(),
     ));
     await tester.enterText(
         find.byType(TextFormField).first, 'admin@example.com');
@@ -3261,45 +3294,82 @@ void main() {
     expect(detail['productDetails'], 'Complete nutrition for dogs');
   });
 
-  test('Add + posts upc and quantity to the cart API', () async {
+  test('setQuantity POSTs the new total to CART_API with token and headers',
+      () async {
     http.Request? request;
-    final source = CatalogRemoteDataSource(client: MockClient((value) async {
+    final source = CartRemoteDataSource(client: MockClient((value) async {
       request = value;
       return http.Response(jsonEncode({'message': 'Added'}), 201);
     }));
-    await source.addToCart(
-      bearerToken: 'token',
-      upc: 'DOG-001',
-      quantity: 1,
-    );
+    await source.setQuantity('token', const CartLineId.upc('DOG-001'), 3);
     expect(request!.method, 'POST');
     expect(request!.url.path, '/orders/platform/v1/api/cart');
     expect(request!.headers['authorization'], 'Bearer token');
-    expect(jsonDecode(request!.body), {'upc': 'DOG-001', 'quantity': 1});
+    expect(request!.headers['accept'], 'application/json');
+    expect(request!.headers['content-type'], startsWith('application/json'));
+    expect(jsonDecode(request!.body), {'upc': 'DOG-001', 'quantity': 3});
+
+    await source.setQuantity('token', const CartLineId.variant('V-9'), 1);
+    expect(jsonDecode(request!.body), {'variantId': 'V-9', 'quantity': 1});
+
+    // The POST rejects 0: removing a line must use DELETE.
+    expect(() => source.setQuantity('token', const CartLineId.upc('X'), 0),
+        throwsArgumentError);
   });
 
-  test('cart data source fetches cart products with bearer token', () async {
+  test('fetchCart GETs CART_API without a body', () async {
     http.Request? request;
-    final source = CatalogRemoteDataSource(client: MockClient((value) async {
+    final source = CartRemoteDataSource(client: MockClient((value) async {
       request = value;
       return http.Response(jsonEncode({'records': []}), 200);
     }));
-    await source.getCartItems('token');
+    final cart = await source.fetchCart('token');
+    expect(cart.items, isEmpty);
     expect(request!.method, 'GET');
     expect(request!.url.path, '/orders/platform/v1/api/cart');
     expect(request!.headers['authorization'], 'Bearer token');
+    expect(request!.headers['accept'], 'application/json');
+    expect(request!.headers.containsKey('content-type'), isFalse);
   });
 
-  test('cart removal sends DELETE with upc and bearer token', () async {
-    http.Request? request;
-    final source = CatalogRemoteDataSource(client: MockClient((value) async {
-      request = value;
-      return http.Response('', 204);
+  test('removeLine DELETEs CART_API/{encoded id}; not found counts as removed',
+      () async {
+    final requests = <http.Request>[];
+    var status = 204;
+    var body = '';
+    final source = CartRemoteDataSource(client: MockClient((value) async {
+      requests.add(value);
+      return http.Response(body, status);
     }));
-    await source.removeFromCart(bearerToken: 'token', upc: 'DOG-001');
-    expect(request!.method, 'DELETE');
-    expect(request!.url.path, '/orders/api/storecart/DOG-001');
-    expect(request!.headers['authorization'], 'Bearer token');
+    await source.removeLine('token', const CartLineId.variant('V 1/2'));
+    expect(requests.last.method, 'DELETE');
+    expect(requests.last.url.path, '/orders/platform/v1/api/cart/V%201%2F2');
+    expect(requests.last.headers['authorization'], 'Bearer token');
+
+    status = 404;
+    await source.removeLine('token', const CartLineId.upc('DOG-001'));
+    status = 400;
+    body = jsonEncode({'detail': 'Cart item not found'});
+    await source.removeLine('token', const CartLineId.upc('DOG-001'));
+
+    body = jsonEncode({'detail': 'Cart is locked'});
+    await expectLater(
+      source.removeLine('token', const CartLineId.upc('DOG-001')),
+      throwsA(isA<AppException>()
+          .having((error) => error.message, 'message', 'Cart is locked')),
+    );
+  });
+
+  test('a 401 surfaces as an AppException with status 401', () async {
+    final source = CartRemoteDataSource(client: MockClient((_) async {
+      return http.Response(jsonEncode({'detail': 'Token expired'}), 401);
+    }));
+    await expectLater(
+      source.fetchCart('token'),
+      throwsA(isA<AppException>()
+          .having((error) => error.statusCode, 'statusCode', 401)
+          .having((error) => error.message, 'message', 'Token expired')),
+    );
   });
 
   test('uses backend image URLs and concise product card metadata', () {
@@ -3322,136 +3392,148 @@ void main() {
     );
   });
 
-  test('cart quantity is restored and positive adjustments are sent to the API',
-      () async {
+  test('CreateOrderViewModel loads products and the shared cart', () async {
     final catalog = _FakeCatalogRepository()
-      ..cartItems = [
-        CartItem(
-          product: Product(name: 'Kibble', upc: 'DOG-001'),
-          quantity: 2,
-        ),
+      ..products = const [Product(name: 'Kibble', upc: 'DOG-001')]
+      ..cartItems = const [
+        CartItem(product: Product(name: 'Kibble', upc: 'DOG-001'), quantity: 2),
       ];
-    final store = _FakeCartQuantityStore()..quantities['DOG-001'] = 2;
+    final cart = CartViewModel(catalog);
     final viewModel = CreateOrderViewModel(
       GetProductsUseCase(catalog),
       GetBrandNamesUseCase(catalog),
-      GetCartItemsUseCase(catalog),
-      AddToCartUseCase(catalog),
-      RemoveFromCartUseCase(catalog),
-      store,
+      cart: cart,
     );
 
     await viewModel.load('token');
-    expect(viewModel.quantityFor('DOG-001'), 2);
-
-    await viewModel.changeQuantity(
-      bearerToken: 'token',
-      upc: 'DOG-001',
-      quantity: 3,
-    );
-
-    expect(store.quantities['DOG-001'], 3);
-    expect(catalog.cartUpdates, [
-      {'upc': 'DOG-001', 'quantity': 3},
-    ]);
-
-    await viewModel.changeQuantity(
-      bearerToken: 'token',
-      upc: 'DOG-001',
-      quantity: 0,
-    );
-
-    expect(store.quantities.containsKey('DOG-001'), isFalse);
-    expect(catalog.removedUpcs, ['DOG-001']);
+    expect(viewModel.products.single.name, 'Kibble');
+    expect(cart.quantityOf(viewModel.products.single), 2);
+    expect(viewModel.cartItemCount, 2);
   });
 
-  test('a local cart-cache error does not prevent an API cart update',
+  test('add, +, − send the new total; − on 1 sends DELETE, never POST 0',
       () async {
-    final catalog = _FakeCatalogRepository();
-    final viewModel = CreateOrderViewModel(
-      GetProductsUseCase(catalog),
-      GetBrandNamesUseCase(catalog),
-      GetCartItemsUseCase(catalog),
-      AddToCartUseCase(catalog),
-      RemoveFromCartUseCase(catalog),
-      _FailingCartQuantityStore(),
-    );
+    const kibble = Product(name: 'Kibble', upc: 'DOG-001');
+    final server = FakeCartRepository();
+    final cart = CartViewModel(server);
+    await cart.load('token');
 
-    final error = await viewModel.changeQuantity(
-      bearerToken: 'token',
-      upc: 'DOG-001',
-      quantity: 1,
-    );
+    expect(await cart.increase('token', kibble), isNull); // Add to cart.
+    expect(await cart.increase('token', kibble), isNull); // +
+    expect(cart.quantityOf(kibble), 2);
+    expect(await cart.decrease('token', kibble), isNull); // − (2 → 1)
+    expect(cart.quantityOf(kibble), 1);
+    expect(await cart.decrease('token', kibble), isNull); // − on 1
+    await cart.load('token');
 
-    expect(error, isNull);
-    expect(viewModel.quantityFor('DOG-001'), 1);
-    expect(catalog.cartUpdates, [
-      {'upc': 'DOG-001', 'quantity': 1},
+    expect(server.requests.where((r) => r != 'GET'), [
+      'POST upc:DOG-001 1',
+      'POST upc:DOG-001 2',
+      'POST upc:DOG-001 1',
+      'DELETE upc:DOG-001',
     ]);
+    expect(cart.items, isEmpty);
+    expect(cart.itemCount, 0);
   });
 
-  test('product card add action posts createApi quantity one', () async {
-    final catalog = _FakeCatalogRepository();
-    final viewModel = CreateOrderViewModel(
-      GetProductsUseCase(catalog),
-      GetBrandNamesUseCase(catalog),
-      GetCartItemsUseCase(catalog),
-      AddToCartUseCase(catalog),
-      RemoveFromCartUseCase(catalog),
-      _FakeCartQuantityStore(),
-    );
-
-    final error = await viewModel.addProductToCart(
-      bearerToken: 'token',
-      upc: 'DOG-001',
-    );
-
-    expect(error, isNull);
-    expect(catalog.cartUpdates, [
-      {'upc': 'DOG-001', 'quantity': 1},
+  test('a line with a variant id is sent by variantId, not by UPC', () async {
+    final server = FakeCartRepository(items: const [
+      CartItem(
+        product: Product(name: 'Kibble', upc: 'DOG-001', variantId: 'V-1'),
+        quantity: 1,
+      ),
     ]);
+    final cart = CartViewModel(server);
+    await cart.load('token');
+
+    // A product card that only knows the UPC still updates the same line.
+    const card = Product(name: 'Kibble', upc: 'DOG-001');
+    expect(cart.quantityOf(card), 1);
+    await cart.increase('token', card);
+    expect(server.requests, contains('POST variantId:V-1 2'));
   });
 
-  test('cart quantity controls post the selected positive quantity', () async {
-    final catalog = _FakeCatalogRepository()
-      ..cartItems = [
-        CartItem(
-          product: Product(name: 'Kibble', upc: '2000000000243'),
-          quantity: 1,
-        ),
-      ];
-    final viewModel = CartViewModel(
-      GetCartItemsUseCase(catalog),
-      AddToCartUseCase(catalog),
-      RemoveFromCartUseCase(catalog),
-    )..items = const [
-        CartItem(
-          product: Product(name: 'Kibble', upc: '2000000000243'),
-          quantity: 1,
-        ),
-      ];
+  test('one request per line: taps while it is in flight are ignored',
+      () async {
+    const kibble = Product(name: 'Kibble', upc: 'DOG-001');
+    final catalog = _FakeCatalogRepository();
+    final pending = Completer<void>();
+    catalog.pendingAdd = pending.future;
+    final cart = CartViewModel(catalog);
 
-    final error = await viewModel.changeQuantity(
-      bearerToken: 'token',
-      item: viewModel.items.single,
-      quantity: 2,
+    final first = cart.increase('token', kibble);
+    expect(cart.isBusy(kibble), isTrue);
+    // The shown quantity changes only after the server confirms.
+    expect(cart.quantityOf(kibble), 0);
+    expect(await cart.increase('token', kibble), isNull);
+    expect(await cart.decrease('token', kibble), isNull);
+    expect(catalog.cartUpdates, hasLength(1));
+
+    pending.complete();
+    expect(await first, isNull);
+    expect(cart.isBusy(kibble), isFalse);
+    expect(cart.quantityOf(kibble), 1);
+  });
+
+  test('a failed change shows the server message and reloads the cart',
+      () async {
+    const kibble = Product(name: 'Kibble', upc: 'DOG-001');
+    final server = FakeCartRepository(
+        items: const [CartItem(product: kibble, quantity: 2)]);
+    final cart = CartViewModel(server);
+    await cart.load('token');
+    server.requests.clear();
+
+    server.failNext = const AppException('Out of stock', 400);
+    expect(await cart.increase('token', kibble), 'Out of stock');
+    await cart.load('token');
+    expect(cart.quantityOf(kibble), 2);
+    expect(server.requests.first, 'POST upc:DOG-001 3');
+    expect(server.requests.where((r) => r == 'GET'), isNotEmpty);
+  });
+
+  test('a 401 from the cart sends the user back to sign-in', () async {
+    const kibble = Product(name: 'Kibble', upc: 'DOG-001');
+    final server = FakeCartRepository();
+    var expired = 0;
+    final cart = CartViewModel(server, onUnauthorized: () => expired++);
+    server.failNext = const AppException('Session expired', 401);
+    expect(await cart.increase('token', kibble), 'Session expired');
+    expect(expired, 1);
+  });
+
+  test('checkout needs a cart id and reloads the emptied cart', () async {
+    const kibble = Product(name: 'Kibble', upc: 'DOG-001', price: 50);
+    final server = FakeCartRepository(
+        items: const [CartItem(product: kibble, quantity: 2)], cartId: null);
+    final cart = CartViewModel(server);
+    await cart.load('token');
+
+    await expectLater(
+      cart.checkout(
+          bearerToken: 'token',
+          name: 'Kiran',
+          mobileNumber: '9845012345',
+          paymentMode: StorePaymentMode.cash),
+      throwsA(isA<AppException>()),
     );
+    expect(server.checkouts, isEmpty);
 
-    expect(error, isNull);
-    expect(viewModel.items.single.quantity, 2);
-    expect(catalog.cartUpdates, [
-      {'upc': '2000000000243', 'quantity': 2},
-    ]);
-
-    final removeError = await viewModel.changeQuantity(
-      bearerToken: 'token',
-      item: viewModel.items.single,
-      quantity: 0,
-    );
-
-    expect(removeError, isNull);
-    expect(viewModel.items, isEmpty);
-    expect(catalog.removedUpcs, ['2000000000243']);
+    server.cartId = 'CART-9';
+    await cart.load('token');
+    await cart.checkout(
+        bearerToken: 'token',
+        name: ' Kiran ',
+        mobileNumber: '9845012345',
+        paymentMode: StorePaymentMode.online);
+    expect(server.checkouts.single, {
+      'cartId': 'CART-9',
+      'name': 'Kiran',
+      'mobileNumber': '9845012345',
+      'paymentMode': 'ONLINE',
+    });
+    expect(cart.items, isEmpty);
+    expect(cart.itemCount, 0);
   });
 }
 
@@ -3466,7 +3548,7 @@ class _FakeAuthRepository implements AuthRepository {
       );
 }
 
-class _FakeCatalogRepository implements CatalogRepository {
+class _FakeCatalogRepository implements CatalogRepository, CartRepository {
   Map<String, String> lastProductQuery = {};
   final cartUpdates = <Map<String, Object>>[];
   final removedUpcs = <String>[];
@@ -3497,67 +3579,69 @@ class _FakeCatalogRepository implements CatalogRepository {
       products.where((product) => product.upc == upc).firstOrNull ??
       const Product(name: 'Test product');
 
+  int cartReads = 0;
+
   @override
-  Future<void> addToCart({
+  CartRepository forModule(AdminModuleConfiguration configuration) => this;
+
+  @override
+  Future<CartSnapshot> fetchCart({required String bearerToken}) async {
+    cartReads++;
+    return CartSnapshot(items: List.of(cartItems), cartId: 'CART-1');
+  }
+
+  @override
+  Future<void> setQuantity({
     required String bearerToken,
-    required String upc,
+    required CartLineId line,
     required int quantity,
   }) async {
-    cartUpdates.add({'upc': upc, 'quantity': quantity});
+    cartUpdates.add({line.field: line.value, 'quantity': quantity});
     await pendingAdd;
-    final index = cartItems.indexWhere((item) => item.product.upc == upc);
+    final index = cartItems.indexWhere((item) => item.lineId == line);
     final product = index >= 0
         ? cartItems[index].product
-        : Product(name: 'Test product', upc: upc);
-    if (index >= 0) {
-      cartItems[index] = CartItem(product: product, quantity: quantity);
-    } else {
-      cartItems = [
-        ...cartItems,
-        CartItem(product: product, quantity: quantity)
-      ];
-    }
+        : Product(name: 'Test product', upc: line.value);
+    final item = CartItem(product: product, quantity: quantity);
+    cartItems = [
+      for (final (i, existing) in cartItems.indexed)
+        if (i == index) item else existing,
+      if (index < 0) item,
+    ];
   }
 
   @override
-  Future<void> removeFromCart({
+  Future<void> removeLine({
     required String bearerToken,
-    required String upc,
+    required CartLineId line,
   }) async {
-    removedUpcs.add(upc);
-    cartItems = cartItems
-        .where((item) => item.product.upc != upc)
-        .toList(growable: false);
+    removedUpcs.add(line.value);
+    cartItems =
+        cartItems.where((item) => item.lineId != line).toList(growable: false);
   }
 
   @override
-  Future<List<CartItem>> getCartItems({required String bearerToken}) async =>
-      List.of(cartItems);
-}
-
-class _FakeCartQuantityStore implements CartQuantityStore {
-  final quantities = <String, int>{};
-
-  @override
-  Future<Map<String, int>> loadQuantities() async => Map.of(quantities);
-
-  @override
-  Future<void> saveQuantity(String upc, int quantity) async {
-    if (quantity < 1) {
-      quantities.remove(upc);
-    } else {
-      quantities[upc] = quantity;
-    }
-  }
-}
-
-class _FailingCartQuantityStore implements CartQuantityStore {
-  @override
-  Future<Map<String, int>> loadQuantities() async => {};
+  Future<StoreCheckoutResult> checkout({
+    required String bearerToken,
+    required String cartId,
+    required String name,
+    required String mobileNumber,
+    required StorePaymentMode paymentMode,
+  }) async =>
+      const StoreCheckoutResult(orderNumber: 'ORD-1');
 
   @override
-  Future<void> saveQuantity(String upc, int quantity) =>
-      Future.error(Exception('Local storage is unavailable.'));
+  Future<String?> fetchPaymentStatus({
+    required String bearerToken,
+    required String key,
+  }) async =>
+      null;
+
+  @override
+  Future<void> cancelPayment({
+    required String bearerToken,
+    required String orderNumber,
+  }) async {}
 }
 
 /// Text parts of a multipart request body, by part name.
@@ -3585,4 +3669,11 @@ Map<String, List<String>> _multipartFields(http.Request request) {
 Finder _cartBadge(String count) => find.descendant(
       of: find.byKey(const ValueKey('header-cart')),
       matching: count.isEmpty ? find.byType(Text) : find.text(count),
+    );
+
+/// The text input under a record-form field label.
+Finder _formField(String label) => find.descendant(
+      of: find.byWidgetPredicate(
+          (widget) => widget is FormFieldShell && widget.label == label),
+      matching: find.byType(TextFormField),
     );

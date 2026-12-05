@@ -15,6 +15,7 @@ class BlueprintDropdown extends StatefulWidget {
     this.emptyLabel = 'All',
     this.enabled = true,
     this.useAnchoredMenu = false,
+    this.style,
   });
 
   final SearchFilterField field;
@@ -26,6 +27,7 @@ class BlueprintDropdown extends StatefulWidget {
   final String emptyLabel;
   final bool enabled;
   final bool useAnchoredMenu;
+  final TextStyle? style;
 
   @override
   State<BlueprintDropdown> createState() => _BlueprintDropdownState();
@@ -65,6 +67,7 @@ class _BlueprintDropdownState extends State<BlueprintDropdown> {
                   isExpanded: true,
                   initialValue: value,
                   decoration: widget.decoration,
+                  style: widget.style,
                   items: [
                     DropdownMenuItem(
                       value: '',
