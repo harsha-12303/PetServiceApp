@@ -3,9 +3,19 @@ import '../../domain/entities/models.dart';
 import '../../domain/repositories/auth_repository.dart';
 import '../datasources/auth_remote_data_source.dart';
 
-class AuthRepositoryImpl implements AuthRepository {
+class AuthRepositoryImpl implements AuthRepository, AccountRegistration {
   AuthRepositoryImpl(this._remote);
   final AuthRemoteDataSource _remote;
+
+  @override
+  Future<void> register({
+    required String name,
+    required String email,
+    required String phone,
+    required String password,
+  }) =>
+      _remote.register(
+          name: name, email: email, phone: phone, password: password);
 
   @override
   Future<AppSession> signIn(
@@ -36,6 +46,11 @@ class AuthRepositoryImpl implements AuthRepository {
         bearerToken: bearerToken,
         refreshToken: refreshToken,
         expiresIn: expiresIn.toString(),
+        expiresAt: switch (parseLooseNumber(expiresIn)) {
+          final seconds? when seconds > 0 => DateTime.now()
+              .add(Duration(milliseconds: (seconds * 1000).round())),
+          _ => null,
+        },
       ),
       menuItems: menuItems,
     );

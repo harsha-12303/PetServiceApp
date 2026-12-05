@@ -7,7 +7,9 @@ import '../../../domain/repositories/admin_module_repository.dart';
 import '../../../domain/repositories/catalog_repository.dart';
 import '../../../domain/repositories/cart_repository.dart';
 import '../../home/views/petwork_home_screen.dart';
+import '../../../domain/repositories/auth_repository.dart';
 import '../viewmodels/login_view_model.dart';
+import 'register_screen.dart';
 import '../../shared/widgets/app_logo.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -20,7 +22,11 @@ class LoginScreen extends StatefulWidget {
     this.sessionCache,
     this.loginScreenBuilder,
     this.credentialsStore,
+    this.registration,
   });
+
+  /// Public sign-up; null hides "Create account".
+  final AccountRegistration? registration;
 
   /// Remembers the last successful login ("Remember me").
   final CredentialsStore? credentialsStore;
@@ -271,11 +277,30 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                   ),
                 ),
+                if (widget.registration != null) ...[
+                  const SizedBox(height: 10),
+                  TextButton(
+                    onPressed:
+                        widget.viewModel.isLoading ? null : _openRegister,
+                    child: const Text('New here? Create an account'),
+                  ),
+                ],
               ],
             ),
           ),
         ),
       );
+
+  Future<void> _openRegister() async {
+    final registration = widget.registration;
+    if (registration == null) return;
+    final email = await Navigator.of(context).push<String>(MaterialPageRoute(
+      builder: (_) => RegisterScreen(register: registration.register),
+    ));
+    if (!mounted || email == null) return;
+    _emailController.text = email;
+    _passwordController.clear();
+  }
 }
 
 /// The logo's navy, used for the background gradient.

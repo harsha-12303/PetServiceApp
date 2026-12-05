@@ -45,8 +45,8 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
   CartViewModel get _cart => widget.cart;
   bool _areSpecificationsExpanded = true;
 
-  /// The pack size the user picked (null: the one they opened).
-  String? _selectedUpc;
+  /// The pack size the user picked, by [_packKey] (null: the one opened).
+  String? _selectedKey;
 
   @override
   void initState() {
@@ -55,9 +55,9 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
       GetProductDetailUseCase(widget.catalogRepository),
     )..addListener(_refresh);
     _cart.addListener(_refresh);
-    final upc = widget.product.upc;
-    if (upc != null && upc.isNotEmpty) {
-      _viewModel.load(widget.bearerToken, upc);
+    // Looked up by variant id, else by UPC.
+    if (widget.product.cartLineId != null) {
+      _viewModel.load(widget.bearerToken, widget.product);
     }
   }
 
@@ -105,7 +105,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
   }
 
   List<ProductVariant> get _variants => _loaded.variants
-      .where((v) => v.upc?.isNotEmpty == true)
+      .where((v) => _packKey(v) != null)
       .toList(growable: false);
 
   /// The selected pack size: the user's pick, else the one that was opened,
@@ -114,13 +114,15 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     final variants = _variants;
     if (variants.isEmpty) return null;
     for (final id in [
-      _selectedUpc,
+      _selectedKey,
+      widget.product.variantId,
       widget.product.upc,
+      _loaded.variantId,
       _loaded.upc,
     ]) {
-      if (id == null) continue;
+      if (id == null || id.isEmpty) continue;
       for (final v in variants) {
-        if (v.upc == id) return v;
+        if (v.variantId == id || v.upc == id) return v;
       }
     }
     return variants.where((v) => v.isDefault).firstOrNull ?? variants.first;
@@ -228,8 +230,8 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
               : _ProductDetails(
                   product: product,
                   variants: _variants,
-                  selectedUpc: _selected?.upc,
-                  onVariantSelected: (id) => setState(() => _selectedUpc = id),
+                  selectedKey: _selected == null ? null : _packKey(_selected!),
+                  onVariantSelected: (id) => setState(() => _selectedKey = id),
                   isWideLayout: isWideLayout,
                   cartAction: cartAction,
                   areSpecificationsExpanded: _areSpecificationsExpanded,
@@ -251,6 +253,14 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     ));
     if (mounted && completed == true) Navigator.of(context).pop();
   }
+}
+
+/// How a pack size is told apart: its variant id, else its UPC.
+String? _packKey(ProductVariant variant) {
+  for (final id in [variant.variantId, variant.upc]) {
+    if (id != null && id.trim().isNotEmpty) return id.trim();
+  }
+  return null;
 }
 
 // ------------------------------------------------------------------ prices
@@ -439,7 +449,7 @@ class _ProductDetails extends StatelessWidget {
   const _ProductDetails({
     required this.product,
     required this.variants,
-    required this.selectedUpc,
+    required this.selectedKey,
     required this.onVariantSelected,
     required this.isWideLayout,
     required this.cartAction,
@@ -448,7 +458,7 @@ class _ProductDetails extends StatelessWidget {
   });
   final Product product;
   final List<ProductVariant> variants;
-  final String? selectedUpc;
+  final String? selectedKey;
   final ValueChanged<String> onVariantSelected;
   final bool isWideLayout;
   final Widget cartAction;
@@ -487,7 +497,7 @@ class _ProductDetails extends StatelessWidget {
         const SizedBox(height: 22),
         _VariantSelector(
           variants: variants,
-          selectedId: selectedUpc,
+          selectedId: selectedKey,
           onSelected: onVariantSelected,
         ),
       ] else if (product.unitLabel.isNotEmpty) ...[
@@ -692,8 +702,8 @@ class _VariantSelector extends StatelessWidget {
             for (final v in variants)
               _VariantCard(
                 variant: v,
-                selected: v.upc == selectedId,
-                onTap: () => onSelected(v.upc!),
+                selected: _packKey(v) == selectedId,
+                onTap: () => onSelected(_packKey(v)!),
               ),
           ]),
         ],

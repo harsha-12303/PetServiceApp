@@ -25,6 +25,31 @@ class AuthRemoteDataSource {
     return _readObject(response);
   }
 
+  /// Public sign-up: `POST /users/api/CustomerRegister` (no bearer token).
+  Future<void> register({
+    required String name,
+    required String email,
+    required String phone,
+    required String password,
+  }) async {
+    final response = await _client
+        .post(
+          Uri.parse('${ApiConfig.baseUrl}/users/api/CustomerRegister'),
+          headers: const {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json'
+          },
+          body: jsonEncode({
+            'name': name,
+            'email': email,
+            'phone': phone,
+            'password': password,
+          }),
+        )
+        .timeout(const Duration(seconds: 30));
+    _readPayload(response);
+  }
+
   Future<List<dynamic>> getMenuLinks(String bearerToken) async {
     final response = await _client.get(
       Uri.parse('${ApiConfig.baseUrl}/users/api/menulinks'),

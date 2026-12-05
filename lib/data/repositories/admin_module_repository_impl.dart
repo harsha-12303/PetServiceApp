@@ -7,13 +7,18 @@ import 'package:http_parser/http_parser.dart';
 import '../../api/api_exception.dart';
 import '../../api/blueprint/blueprint_models.dart';
 import '../../api/records/record_utils.dart'
-    show collectRecords, findRecordList;
+    show collectRecords, findRecordList, hasNextPage, pageSize;
 import '../../core/errors/app_exception.dart';
 import '../../core/network/api_config.dart';
+import '../../core/utils/value_format.dart';
+import '../../core/network/session_events.dart';
 import '../../domain/entities/models.dart';
 import '../../domain/repositories/admin_module_repository.dart';
 import '../mappers/product_image_paths.dart';
 import '../mappers/product_record_mapper.dart';
+import '../../domain/forms/form_rules.dart';
+import 'form_payload.dart';
+import 'form_prefill.dart';
 
 class AdminModuleRepositoryImpl implements AdminModuleRepository {
   static const _productTableBlueprint =
@@ -51,11 +56,6 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
   /// Search URL read from a page's search blueprint, kept only while that
   /// page is open (cleared whenever its configuration is loaded afresh), so
   /// each search costs one request instead of two.
-  final _searchApiByPage = <String, String?>{};
-
-  String _pageKey(MenuItem item) =>
-      '${item.code}|${item.searchBlueprintUrl ?? ''}';
-
   @override
   Future<AdminModuleConfiguration> loadConfiguration(
     String bearerToken,
@@ -63,9 +63,6 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
     String? parentCode,
     bool includeSearchEndpoint = false,
   }) async {
-    // A fresh configuration (page opened or refreshed) also forgets the
-    // page's remembered search URL.
-    _searchApiByPage.remove(_pageKey(item));
     if (!item.isProductManagement &&
         _link(item.dataTableBlueprintUrl) == null &&
         _link(item.dataApi) == null) {
@@ -78,7 +75,7 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
         : _link(item.dataTableBlueprintUrl);
     Map<String, dynamic> blueprint = {};
     if (blueprintUrl != null) {
-      final payload = await _get(bearerToken, blueprintUrl);
+      final payload = await _getBlueprint(bearerToken, blueprintUrl);
       if (payload is! Map) {
         throw const AppException(
             'The server returned an invalid table layout.');
@@ -130,17 +127,34 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
     String? parentCode,
     Map<String, String> filters = const {},
     AdminModuleConfiguration? configuration,
+    int page = 0,
   }) async {
-    final config = configuration ??
+    var config = configuration ??
         await loadConfiguration(bearerToken, item, parentCode: parentCode);
+    // The first search on a page reads its search blueprint's searchApi
+    // and keeps it on the page's configuration (no repository cache).
+    if (filters.isNotEmpty &&
+        config.searchApi == null &&
+        _link(config.item.searchBlueprintUrl) != null) {
+      config = config.withSearchApi(_link((await _readSearchBlueprint(
+          bearerToken, config.item, parentCode))?['searchApi']));
+    }
     item = config.item;
     final isProductManagement = item.isProductManagement;
     final blueprintRecords =
         isProductManagement ? findRecordList(config.blueprint) : null;
-    final useBlueprintRecords = filters.isEmpty && blueprintRecords != null;
-    final rawRecords = useBlueprintRecords
-        ? blueprintRecords
-        : await _loadRecords(bearerToken, config, filters, parentCode);
+    final useBlueprintRecords =
+        filters.isEmpty && page == 0 && blueprintRecords != null;
+    var hasMore = false;
+    final List? rawRecords;
+    if (useBlueprintRecords) {
+      rawRecords = blueprintRecords;
+    } else {
+      final loaded =
+          await _loadRecords(bearerToken, config, filters, parentCode, page);
+      rawRecords = loaded?.records;
+      hasMore = loaded?.hasMore ?? false;
+    }
     final blueprintImagesById = {
       for (final row in (blueprintRecords ?? const []).whereType<Map>())
         if (_recordId(row) case final id?) id: row,
@@ -159,7 +173,8 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
                 AdminModuleColumn(
                   entry['field'] as String,
                   entry['displayName']?.toString() ?? entry['field'] as String,
-                  showOnMobile: entry['mobileDisplay'] != false,
+                  showOnMobile: blueprintFlag(entry['mobileDisplay']) != false,
+                  mobileDisplay: blueprintFlag(entry['mobileDisplay']),
                   isImage: _isImageColumn(entry),
                 ),
           ]
@@ -218,6 +233,8 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
       columns: columns,
       records: records,
       configuration: config,
+      page: page,
+      hasMore: hasMore,
       products: isProductManagement
           ? [
               for (final record in records)
@@ -296,29 +313,61 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
     );
   }
 
-  Future<List?> _loadRecords(
+  Future<({List? records, bool hasMore})?> _loadRecords(
     String bearerToken,
     AdminModuleConfiguration config,
     Map<String, String> filters,
     String? parentCode,
+    int page,
   ) async {
-    final key = _pageKey(config.item);
     final dataApi = filters.isEmpty
         ? config.dataApi
-        : config.searchApi ??
-            (_searchApiByPage.containsKey(key)
-                ? _searchApiByPage[key]
-                : _searchApiByPage[key] = _link((await _readSearchBlueprint(
-                    bearerToken, config.item, parentCode))?['searchApi'])) ??
-            config.dataApi;
+        : config.searchApi ?? config.dataApi;
     if (dataApi == null) {
       throw const AppException('This menu has no data endpoint configured.');
     }
-    return _getRecordList(bearerToken, dataApi, query: filters);
+    return _getRecordPage(bearerToken, dataApi, query: filters, page: page);
+  }
+
+  /// One page of a list: `GET {dataApi}?{filters}&page={n}&size=24`
+  /// (0-based), and whether another page may follow ([hasNextPage]).
+  Future<({List? records, bool hasMore})> _getRecordPage(
+    String bearerToken,
+    String path, {
+    Map<String, String> query = const {},
+    required int page,
+  }) async {
+    final uri = _backendUri(path);
+    if (uri == null) {
+      throw const AppException('The menu has an invalid data endpoint.');
+    }
+    final request = uri.replace(queryParameters: {
+      ...uri.queryParametersAll,
+      ...query,
+      'page': '$page',
+      'size': '$pageSize',
+    });
+    final response = await _request(bearerToken, request);
+    final body =
+        response.statusCode == 204 ? const [] : _responseBody(response);
+    final list = findRecordList(body);
+    return (
+      records: list,
+      hasMore: list != null &&
+          list.isNotEmpty &&
+          hasNextPage(
+            body: body,
+            headers: response.headers,
+            page: page,
+            received: list.length,
+          ),
+    );
   }
 
   String? _recordId(Map record) =>
-      (record['upc'] ?? record['id'] ?? record['sku'])?.toString();
+      variantIdOf(record) ??
+      upcOf(record) ??
+      (record['id'] ?? record['sku'])?.toString();
 
   Object? _fieldValue(Map record, String field) => record.containsKey(field)
       ? record[field]
@@ -489,6 +538,7 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
         .where((field) => field.isNotEmpty)
         .toList(growable: false);
     final criteria = _link(entry['visibilityCriteria']);
+    final searchParam = _link(entry['searchParam']);
     final isConditional = dependencies.isNotEmpty || criteria != null;
     final hasStaticOptions = entry['staticDropDownValues'] is List;
     Future<Map<String, String>> readOptions(Map<String, String> values) async {
@@ -535,7 +585,42 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
       return options;
     }
 
+    Map<String, String> optionsFrom(List? rows) {
+      final options = <String, String>{};
+      for (final row in rows ?? const []) {
+        if (row is Map) {
+          final option = dropdownOptionFromRow(row,
+              field: field,
+              dropdownCode: _link(entry['dropdownCode']),
+              dropdownValue: _link(entry['dropdownValue']));
+          if (option != null) options[option.value] = option.label;
+        } else if (row != null && '$row'.trim().isNotEmpty) {
+          options['$row'] = '$row';
+        }
+      }
+      return options;
+    }
+
+    // {api}&{searchParam}={text} (or ?{searchParam}= when the api has no
+    // query). One request: the reply is the options.
+    Future<Map<String, String>> searchOptions(String text) async {
+      final separator = optionApi!.contains('?') ? '&' : '?';
+      final path =
+          '$optionApi$separator${Uri.encodeQueryComponent(searchParam!)}'
+          '=${Uri.encodeQueryComponent(text)}';
+      try {
+        return optionsFrom(
+            findRecordList(await _get(bearerToken, path, operation: 'search')));
+      } on AppException catch (error) {
+        if (error.statusCode == 401) onUnauthorized?.call();
+        rethrow;
+      }
+    }
+
     return SearchFilterField(
+      searchOptions: isDropdown && optionApi != null && searchParam != null
+          ? searchOptions
+          : null,
       field: field,
       label: entry['displayName']?.toString().trim() ?? field,
       placeholder: entry['placeholder']?.toString(),
@@ -588,24 +673,18 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
             ? configuration.rowAction('edit') ??
                 configuration.rowAction('update')
             : configuration.createAction);
-    final blueprintTemplate = _link(action?['blueprintApi']);
-    final blueprintApi = blueprintTemplate == null || record == null
-        ? blueprintTemplate
-        : configuration.recordEndpoint(blueprintTemplate, record,
-            actionMappings: action?['mappings']);
-    if (blueprintApi == null) {
-      throw const AppException(
-          'This table has no form configured for this action.');
-    }
-    final legacyPath = RegExp(r'^/products/blueprint/[^/]+/([\w-]+)$')
-        .firstMatch(_backendUri(blueprintApi)?.path ?? '');
-    final payload = await _get(
-      bearerToken,
-      blueprintApi,
-      fallbackOnNotFound: legacyPath == null
-          ? null
-          : '/products/api/blueprint/${legacyPath[1]}',
-      operation: 'load the record form',
+    final blueprintTemplate = _link(blueprintLinkOf(action));
+    const noForm =
+        AppException('This table has no form configured for this action.');
+    if (blueprintTemplate == null) throw noForm;
+    final (payload, _) = await _byRecordKey(
+      (key) => record == null
+          ? blueprintTemplate
+          : configuration.recordEndpoint(blueprintTemplate, record,
+              actionMappings: action?['mappings'], prefer: key),
+      noForm,
+      (blueprintApi) => _getBlueprint(bearerToken, blueprintApi,
+          operation: 'load the record form'),
     );
     if (payload is! Map) {
       throw const AppException('The server returned an invalid record form.');
@@ -630,6 +709,8 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
             (entry['field'] as String).trim().isNotEmpty &&
             entry['display'] != false)
         : const <Map>[];
+    bool isGroup(Map entry) => const {'repeatablegroup', 'nonrepeatablegroup'}
+        .contains(entry['fieldType']?.toString().trim().toLowerCase());
     Map? initialRecord = record;
     final formConfig = form is Map ? form : const {};
     final dataApi = _link(blueprint['dataApi']) ??
@@ -638,16 +719,21 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
     final mappings =
         blueprint['mappings'] ?? formConfig['mappings'] ?? action?['mappings'];
     String? recordDataPath;
+    // The id the record was found by, so saving uses the same one.
+    var recordKey = RecordKey.variantId;
     if (record != null && dataApi != null) {
-      recordDataPath = dashboardRecordId != null
-          ? dashboardRecordPath(dataApi, dashboardRecordId)
-          : configuration.recordEndpoint(dataApi, record,
-              actionMappings: mappings);
-      if (recordDataPath == null) {
-        throw const AppException('The selected record has no configured ID.');
-      }
-      final details =
-          await _get(bearerToken, recordDataPath, operation: 'load the record');
+      final (details, found) = await _byRecordKey(
+        (key) => dashboardRecordId != null
+            ? dashboardRecordPath(dataApi, dashboardRecordId)
+            : configuration.recordEndpoint(dataApi, record,
+                actionMappings: mappings, prefer: key, appendId: true),
+        const AppException('The selected record has no configured ID.'),
+        (path) async {
+          recordDataPath = path;
+          return _get(bearerToken, path, operation: 'load the record');
+        },
+      );
+      recordKey = found;
       if (details is! Map) {
         throw const AppException('The server returned an invalid record.');
       }
@@ -655,10 +741,28 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
         ...record,
         ...(details['data'] is Map ? details['data'] as Map : details)
       };
+    } else if (record == null &&
+        dataApi != null &&
+        !hasRecordPlaceholder(dataApi)) {
+      final reply =
+          await _get(bearerToken, dataApi, operation: 'load the form data');
+      initialRecord = pickPrefill(
+        reply,
+        fields: {
+          for (final entry in entries) entry['field'] as String,
+        },
+        groups: {
+          for (final entry in entries.where(isGroup))
+            entry['field'] as String: {
+              for (final child in entry['childFields'] is List
+                  ? (entry['childFields'] as List).whereType<Map>()
+                  : const <Map>[])
+                if (_link(child['field']) case final name?) name,
+            },
+        },
+      );
+      if (initialRecord.isEmpty) initialRecord = null;
     }
-    bool isGroup(Map entry) =>
-        entry['fieldType']?.toString().trim().toLowerCase() ==
-        'repeatablegroup';
     final reusesProductEditForm = !isEditing &&
         configuration.item.isProductManagement &&
         !configuration.actions.contains(action);
@@ -670,13 +774,15 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
     };
     final inputs = await Future.wait([
       for (final entry in entries)
-        if (!isGroup(entry) && (readOnly || entry['editable'] != false))
+        // `editable: false` fields are read-only inputs in the form.
+        if (!isGroup(entry))
           _loadFormField(
             bearerToken,
             entry,
             initialRecord?[entry['field']],
             optionalForCreate: reusesProductEditForm &&
                 optionalProductCreateFields.contains(entry['field']),
+            readOnly: !readOnly && entry['editable'] == false,
           ),
     ]);
     final groups = await Future.wait([
@@ -684,8 +790,11 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
         if (readOnly ||
             entry['editable'] != false ||
             initialRecord?[entry['field']] is List &&
-                (initialRecord![entry['field']] as List).isNotEmpty)
-          _loadFormGroup(bearerToken, entry, initialRecord?[entry['field']]),
+                (initialRecord![entry['field']] as List).isNotEmpty ||
+            initialRecord?[entry['field']] is Map)
+          _loadFormGroup(bearerToken, entry, initialRecord?[entry['field']],
+              isSingle: entry['fieldType']?.toString().trim().toLowerCase() ==
+                  'nonrepeatablegroup'),
     ]);
     final isTransferReceipt = initialRecord?['transferNo'] != null &&
         groups.any((group) => group.isTransferReceipt);
@@ -696,30 +805,19 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
       'status': 'Status',
       'id': 'Transfer ID',
     };
-    final detailFields = await Future.wait([
-      if (!readOnly && initialRecord != null)
-        for (final entry in entries)
-          if (!isGroup(entry) &&
-              entry['editable'] == false &&
-              !(isTransferReceipt &&
-                  transferFields.containsKey(entry['field'])))
-            _loadFormDetailField(bearerToken, entry),
-    ]);
     final details = {
       if (isTransferReceipt)
         for (final field in transferFields.entries)
           if (initialRecord?[field.key] case final value?)
             if (!inputs.any((input) => input.input.field == field.key))
               field.value: value.toString(),
-      if (initialRecord != null)
-        ...formRecordDetails(
-            detailFields, Map<String, Object?>.from(initialRecord)),
     };
     if (inputs.isEmpty && groups.isEmpty && details.isEmpty) {
       throw const AppException('The form has no editable fields configured.');
     }
-    final displayOnly =
-        readOnly || inputs.isEmpty && groups.every((group) => group.readOnly);
+    final displayOnly = readOnly ||
+        inputs.every((field) => field.readOnly) &&
+            groups.every((group) => group.readOnly);
     final explicitMethod = (_link(blueprint['updateMethod']) ??
             _link(formConfig['updateMethod']) ??
             _link(action?['updateMethod']))
@@ -755,22 +853,37 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
       saveApi = dashboardRecordId != null
           ? dashboardRecordPath(writeTemplate, dashboardRecordId)
           : configuration.recordEndpoint(writeTemplate, record,
-              actionMappings: mappings);
+              actionMappings: mappings, prefer: recordKey);
     } else {
       saveApi = hasWriteMethod ? recordDataPath : null;
     }
     final createTemplate = record == null ? saveApi : null;
+    final deleteApi =
+        _link(blueprint['deleteApi']) ?? _link(formConfig['deleteApi']);
     return ModuleRecordForm(
       fields: inputs,
       groups: groups,
       details: details,
       detailsTitle: isTransferReceipt ? 'Transfer details' : 'Record details',
-      // Product forms have image fields, so create AND edit go as multipart.
+      // Any file field, top level or in a group: multipart, create and edit.
       multipart: !displayOnly &&
           (configuration.item.isProductManagement ||
-              preferConfiguredSubmit &&
-                  groups.any((group) => group.fields
-                      .any((field) => field.fieldType == 'fileupload'))),
+              inputs.any((field) => field.isFile) ||
+              groups.any((group) => group.fields.any((field) => field.isFile))),
+      deleteRow: displayOnly || deleteApi == null
+          ? null
+          : (row) async {
+              final path = configuration.recordEndpoint(
+                  deleteApi, Map<String, dynamic>.from(row),
+                  actionMappings: mappings, appendId: true);
+              final uri = path == null ? null : _backendUri(path);
+              if (uri == null) {
+                throw const AppException(
+                    'This row has no identifier to delete it by.');
+              }
+              _checkWrite(await _request(bearerToken, uri, method: 'DELETE'),
+                  'delete the row');
+            },
       showResetButton: blueprint['resetButton'] == true,
       readOnly: displayOnly,
       // Updates are PATCH (the record URL rejects POST with 405).
@@ -798,13 +911,31 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
     Map entry,
     Object? value, {
     bool optionalForCreate = false,
+    bool readOnly = false,
   }) async {
     final validation = _formRules(entry);
     final fieldType = entry['fieldType']?.toString().trim().toLowerCase() ?? '';
     final input = await _loadSearchField(bearerToken, entry);
-    final initialValue =
-        (value ?? validation['default'] ?? entry['default'])?.toString();
+    final isFile = fieldType == 'fileupload';
+    // Dropdown values may arrive as objects: use their dropdownCode.
+    final raw = value is Map
+        ? value[_link(entry['dropdownCode']) ?? 'code'] ??
+            value['id'] ??
+            value['value']
+        : value;
+    final fallback = validation['default'] ?? entry['default'];
+    final initialValue = isFile
+        ? null
+        : fieldType == 'checkbox'
+            ? '${isChecked(raw ?? fallback)}'
+            // A read-only value is shown formatted (dates, objects, lists).
+            : readOnly && raw != null && input.options == null
+                ? formatCellValue(raw)
+                : (raw ?? fallback)?.toString();
     return ModuleFormField(
+      readOnly: readOnly,
+      initialRaw: readOnly ? value : null,
+      initialFiles: isFile ? imageUrlsIn(value) ?? const [] : const [],
       input: input,
       isRadio: fieldType == 'radiobutton',
       fieldType: fieldType,
@@ -854,7 +985,8 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
       _loadSearchField(bearerToken, {...entry, 'api': null});
 
   Future<ModuleFormGroup> _loadFormGroup(
-      String bearerToken, Map entry, Object? value) async {
+      String bearerToken, Map entry, Object? value,
+      {bool isSingle = false}) async {
     final rules = _formRules(entry);
     final readOnly = entry['editable'] == false;
     final rawChildren = entry['childFields'];
@@ -877,16 +1009,21 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
       fields: fields,
       detailFields: detailFields,
       readOnly: readOnly,
+      isSingle: isSingle,
       initialRows: [
         if (value is List)
           for (final row in value.whereType<Map>())
-            Map<String, Object?>.from(row),
+            Map<String, Object?>.from(row)
+        else if (value is Map)
+          Map<String, Object?>.from(value),
       ],
       addLabel: _link(entry['addButtonLabel']) ?? 'Add row',
       helperText: _link(entry['toolTip']),
-      minItems: int.tryParse('${rules['minItems']}') ??
-          (rules['mandatory'] == true ? 1 : 0),
-      maxItems: int.tryParse('${rules['maxItems']}'),
+      minItems: isSingle
+          ? 1
+          : int.tryParse('${rules['minItems']}') ??
+              (rules['mandatory'] == true ? 1 : 0),
+      maxItems: isSingle ? 1 : int.tryParse('${rules['maxItems']}'),
       uniqueBy: _link(rules['uniqueBy']),
       uniqueTogether: (_link(rules['uniqueTogether']) ?? '')
           .split(',')
@@ -914,87 +1051,51 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
     if (uri == null || !const {'POST', 'PUT', 'PATCH'}.contains(form.method)) {
       throw const AppException('The form has no valid Save endpoint.');
     }
-    final response = form.multipart
-        ? await _createProduct(bearerToken, uri, form, values)
-        : await _request(bearerToken, uri, method: form.method, jsonBody: {
-            ...values,
-            for (final field in form.fields)
-              if (field.isPercentage && values.containsKey(field.input.field))
-                field.input.field:
-                    num.parse(values[field.input.field].toString()),
-          });
+    // Any fileUpload field (top level or in a group): always multipart,
+    // even when no new file was picked.
+    final response = form.multipart || form.hasFiles
+        ? await _sendMultipart(
+            bearerToken, uri, form.method, buildMultipartPayload(form, values))
+        : await _request(bearerToken, uri,
+            method: form.method, jsonBody: buildJsonPayload(form, values));
     _checkWrite(response, 'save record');
   }
 
-  Future<http.Response> _createProduct(
+  Future<http.Response> _sendMultipart(
     String bearerToken,
     Uri uri,
-    ModuleRecordForm form,
-    Map<String, Object?> values,
+    String method,
+    MultipartPayload payload,
   ) {
-    // POST on create, PATCH on edit.
-    final request = http.MultipartRequest(form.method, uri)
+    final request = http.MultipartRequest(method, uri)
       ..followRedirects = false
       ..headers['Accept'] = 'application/json'
       ..headers['Authorization'] = 'Bearer $bearerToken';
-    final groups = {for (final group in form.groups) group.input.field: group};
-    final keptUrls = <String>{};
-    final removeImages = <String>[];
-    for (final entry in values.entries) {
-      final rows = entry.value;
-      final group = groups[entry.key];
-      if (group == null || rows is! List<Map<String, Object?>>) {
-        if (rows != null) request.fields[entry.key] = rows.toString();
-        continue;
-      }
-      final fileFields = {
-        for (final field in group.fields)
-          if (field.fieldType == 'fileupload') field.input.field: field,
-      };
-      final metadata = <Map<String, Object?>>[];
-      for (final (index, row) in rows.indexed) {
-        metadata.add({
-          for (final field in row.entries)
-            if (!fileFields.containsKey(field.key)) field.key: field.value,
-          // Server images still kept: a URL for single fields, a list for
-          // multiple ones. Newly picked files go as parts below instead.
-          for (final MapEntry(key: name, value: field) in fileFields.entries)
-            if (_imageUrls(row[name]) case final urls?)
-              name: field.multipleFiles ? urls : urls.firstOrNull,
-        });
-        for (final name in fileFields.keys) {
-          keptUrls.addAll(_imageUrls(row[name]) ?? const []);
-        }
-        for (final field in fileFields.keys) {
-          final files = row[field];
-          if (files is! List<ModuleFormFile>) continue;
-          for (final file in files) {
-            request.files.add(http.MultipartFile.fromBytes(
-              '${entry.key}[$index][$field]',
-              file.bytes,
-              filename: file.name,
-              contentType: MediaType.parse(file.contentType),
-            ));
-          }
-        }
-      }
-      request.fields[entry.key] = jsonEncode(metadata);
-      // Images the product had when the form opened but no longer keeps.
-      for (final initial in group.initialRows) {
-        for (final name in fileFields.keys) {
-          removeImages.addAll(_imageUrls(initial[name]) ?? const []);
-        }
+    final seen = <String>{};
+    for (final (name, value) in payload.fields) {
+      // http's `fields` map cannot repeat a name; repeated parts (such as
+      // one `removeImages` per URL) go as string parts instead.
+      if (seen.add(name) && name != 'removeImages') {
+        request.fields[name] = value;
+      } else {
+        request.files.add(http.MultipartFile.fromString(name, value));
       }
     }
-    removeImages.removeWhere(keptUrls.contains);
-    // One `removeImages` part per URL (http's `fields` map can't repeat keys).
-    for (final url in removeImages.toSet()) {
-      request.files.add(http.MultipartFile.fromString('removeImages', url));
+    for (final (name, file) in payload.files) {
+      request.files.add(http.MultipartFile.fromBytes(
+        name,
+        file.bytes,
+        filename: file.name,
+        contentType: MediaType.parse(file.contentType),
+      ));
     }
     return _client
         .send(request)
         .then(http.Response.fromStream)
-        .timeout(const Duration(seconds: 60));
+        .then((response) {
+      reportStatus(response.statusCode);
+      return response;
+    }).timeout(const Duration(seconds: 30));
   }
 
   @override
@@ -1023,19 +1124,12 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
   ) async {
     final method = action.method;
     final template = action.endpoint;
-    final path = template == null
-        ? null
-        : configuration.recordEndpoint(
-            template,
-            record,
-            actionMappings: action.definition['mappings'],
-          );
-    final uri = path == null ? null : _backendUri(path);
-    if (uri == null ||
+    const missing = AppException(
+        'The action endpoint, method, or record identifier is missing.');
+    if (template == null ||
         method == null ||
         !const {'POST', 'PUT', 'PATCH', 'DELETE'}.contains(method)) {
-      throw const AppException(
-          'The action endpoint, method, or record identifier is missing.');
+      throw missing;
     }
     final payload = action.definition['payload'];
     final mappings = action.definition['payloadMapping'];
@@ -1055,13 +1149,24 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
         body[name] = value;
       }
     }
-    final response = await _request(
-      bearerToken,
-      uri,
-      method: method,
-      jsonBody: body.isEmpty ? null : body,
+    await _byRecordKey(
+      (key) => configuration.recordEndpoint(template, record,
+          actionMappings: action.definition['mappings'],
+          prefer: key,
+          appendId: method == 'DELETE'),
+      missing,
+      (path) async {
+        final uri = _backendUri(path);
+        if (uri == null) throw missing;
+        final response = await _request(
+          bearerToken,
+          uri,
+          method: method,
+          jsonBody: body.isEmpty ? null : body,
+        );
+        _checkWrite(response, 'run ${action.label}');
+      },
     );
-    _checkWrite(response, 'run ${action.label}');
   }
 
   @override
@@ -1073,15 +1178,15 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
   }) async {
     final action = rowAction?.definition ?? configuration.rowAction('view');
     final template = _link(action?['dataApi']) ?? rowAction?.endpoint;
-    final path = template == null
-        ? null
-        : configuration.recordEndpoint(template, record,
-            actionMappings: action?['mappings']);
-    if (path == null) {
-      throw const AppException(
-          'The View endpoint or record identifier is missing.');
-    }
-    final payload = await _get(bearerToken, path, operation: 'load details');
+    const missing =
+        AppException('The View endpoint or record identifier is missing.');
+    if (template == null) throw missing;
+    final (payload, _) = await _byRecordKey(
+      (key) => configuration.recordEndpoint(template, record,
+          actionMappings: action?['mappings'], prefer: key, appendId: true),
+      missing,
+      (path) => _get(bearerToken, path, operation: 'load details'),
+    );
     // A detail record can itself contain `items` and `payments` arrays. Those
     // are fields of the selected order, not a response collection. Only use
     // explicit record-list envelopes here, otherwise a walk-in bill becomes
@@ -1130,7 +1235,8 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
               field,
               entry['displayName']?.toString() ?? field,
               isImage: _isImageColumn(entry),
-              showOnMobile: entry['mobileDisplay'] != false,
+              showOnMobile: blueprintFlag(entry['mobileDisplay']) != false,
+              mobileDisplay: blueprintFlag(entry['mobileDisplay']),
             ),
     ];
     if (grid is! List) {
@@ -1150,36 +1256,20 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
     return AdminModuleData(columns: columns, records: rows);
   }
 
+  /// Throws the server's error for a failed write, read in the contract's
+  /// order: detail, detail[].msg, errorMessages, message, else
+  /// "Request failed (status)".
   void _checkWrite(http.Response response, String operation) {
-    if (response.statusCode >= 200 && response.statusCode < 300) return;
+    final status = response.statusCode;
+    if (status >= 200 && status < 300) return;
+    Object? body;
     try {
-      final payload = jsonDecode(response.body);
-      if (payload is Map) {
-        final message =
-            payload['detail'] ?? payload['message'] ?? payload['error'];
-        if (message is String && message.isNotEmpty) {
-          throw AppException(message, response.statusCode);
-        }
-        if (message is List) {
-          final messages = message.whereType<Map>().map((error) {
-            final label = error['loc'];
-            final text = error['msg'] ?? error['message'];
-            if (text is! String || text.isEmpty) return null;
-            final field = label is List
-                ? label.where((part) => part != 'body').join('.')
-                : '';
-            return field.isEmpty ? text : '$field: $text';
-          }).whereType<String>();
-          if (messages.isNotEmpty) {
-            throw AppException(messages.join('\n'), response.statusCode);
-          }
-        }
-      }
+      final raw = utf8.decode(response.bodyBytes, allowMalformed: true);
+      if (raw.trim().isNotEmpty) body = jsonDecode(raw);
     } on FormatException {
-      // Use the HTTP status when the server does not return an error object.
+      // No JSON error body: the status-based message is used.
     }
-    throw AppException('Could not $operation (HTTP ${response.statusCode}).',
-        response.statusCode);
+    throw AppException(extractErrorMessage(body, status), status);
   }
 
   Future<MenuItem> _resolveMenuItem(
@@ -1243,24 +1333,85 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
     return uri;
   }
 
+  /// GETs in flight, by token and URL: two widgets asking for the same URL
+  /// at once share one request. Nothing is kept once it completes.
+  final _inFlight = <String, Future<http.Response>>{};
+
   Future<http.Response> _request(
     String bearerToken,
     Uri uri, {
     String method = 'GET',
     Map<String, Object?>? jsonBody,
-  }) =>
-      (() async {
-        final request = http.Request(method, uri)
-          ..followRedirects = false
-          ..headers['Accept'] = 'application/json'
-          ..headers['Authorization'] = 'Bearer $bearerToken';
-        if (jsonBody != null) {
-          request.headers['Content-Type'] = 'application/json';
-          request.body = jsonEncode(jsonBody);
+  }) {
+    Future<http.Response> send() => (() async {
+          final request = http.Request(method, uri)
+            ..followRedirects = false
+            ..headers['Accept'] = 'application/json'
+            ..headers['Authorization'] = 'Bearer $bearerToken';
+          if (jsonBody != null) {
+            request.headers['Content-Type'] = 'application/json';
+            request.body = jsonEncode(jsonBody);
+          }
+          final response =
+              await http.Response.fromStream(await _client.send(request));
+          reportStatus(response.statusCode);
+          return response;
+        })()
+            .timeout(const Duration(seconds: 30));
+    if (method != 'GET' || jsonBody != null) return send();
+    final key = '$bearerToken $uri';
+    // A block body: returning the removed future would make the request
+    // wait for itself.
+    return _inFlight[key] ??= send().whenComplete(() {
+      _inFlight.remove(key);
+    });
+  }
+
+  /// Sends a request naming a record, trying each id the record can be
+  /// named by (variant id first, then UPC; see
+  /// [AdminModuleConfiguration.recordEndpoints]). It moves on to the next id
+  /// only when the server says the record was not found. Returns the reply
+  /// and which id worked; throws [missing] when no path can be built.
+  Future<(T, RecordKey)> _byRecordKey<T>(
+    String? Function(RecordKey key) pathFor,
+    AppException missing,
+    Future<T> Function(String path) send,
+  ) async {
+    final tried = <String>{};
+    AppException? notFound;
+    for (final key in RecordKey.values) {
+      final path = pathFor(key);
+      if (path == null || !tried.add(path)) continue;
+      try {
+        return (await send(path), key);
+      } on AppException catch (error) {
+        if (!_isNotFound(error)) rethrow;
+        notFound = error;
+      }
+    }
+    throw notFound ?? missing;
+  }
+
+  static bool _isNotFound(AppException error) =>
+      error.statusCode == 404 ||
+      error.message.toLowerCase().contains('not found');
+
+  /// GETs a blueprint, trying [blueprintPathCandidates] in order: the next
+  /// one only when the server answers 404.
+  Future<Object?> _getBlueprint(String bearerToken, String path,
+      {String operation = 'load the layout'}) async {
+    final candidates = blueprintPathCandidates(path);
+    for (final (index, candidate) in candidates.indexed) {
+      try {
+        return await _get(bearerToken, candidate, operation: operation);
+      } on AppException catch (error) {
+        if (error.statusCode != 404 || index == candidates.length - 1) {
+          rethrow;
         }
-        return http.Response.fromStream(await _client.send(request));
-      })()
-          .timeout(const Duration(seconds: 30));
+      }
+    }
+    throw StateError('unreachable');
+  }
 
   Future<Object?> _get(
     String bearerToken,
@@ -1310,17 +1461,3 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
 
 /// Server image URLs held by a file field: a URL string or a list of them.
 /// Null when the field holds newly picked files (or nothing usable).
-List<String>? _imageUrls(Object? value) {
-  if (value is List<ModuleFormFile>) return null;
-  if (value is String) return value.trim().isEmpty ? const [] : [value.trim()];
-  if (value is List) {
-    return [
-      for (final item in value)
-        if (item is String && item.trim().isNotEmpty)
-          item.trim()
-        else if (item is Map && item['url'] is String)
-          item['url'] as String,
-    ];
-  }
-  return null;
-}

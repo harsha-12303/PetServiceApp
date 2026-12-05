@@ -61,7 +61,7 @@ class _BlueprintSearchBarState extends State<BlueprintSearchBar> {
   bool get _isRecordSearch => widget.recordSearchFocus != null;
 
   /// Short pause after typing before searching the server.
-  static const _debounce = Duration(milliseconds: 200);
+  static const _debounce = Duration(milliseconds: 300);
 
   /// Inline on the page: `quickSearchFilter: true`, plus the name search box
   /// (`q`) when the blueprint has no other inline text search, so every

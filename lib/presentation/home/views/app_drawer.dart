@@ -36,7 +36,6 @@ class AppDrawer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final icons = drawerMenuIcons(menuItems);
     return Drawer(
       backgroundColor: AppColors.background,
       child: SafeArea(
@@ -77,10 +76,10 @@ class AppDrawer extends StatelessWidget {
                 ] else if (menuItems.isEmpty)
                   const ListTile(title: Text('No menu items available.'))
                 else
-                  for (final (index, item) in menuItems.indexed)
+                  for (final item in menuItems)
                     if (item.children.isEmpty)
                       ListTile(
-                        leading: Icon(icons[index]),
+                        leading: Icon(menuIconFor(item)),
                         title: Text(item.name),
                         selected:
                             identical(item, active) && activeParent == null,
@@ -90,13 +89,16 @@ class AppDrawer extends StatelessWidget {
                       ExpansionTile(
                         key: ValueKey((item.code, activeParent?.code)),
                         initiallyExpanded: identical(item, activeParent),
-                        leading: Icon(icons[index]),
+                        leading: Icon(menuIconFor(item)),
                         title: Text(item.name),
                         children: [
                           for (final child in item.children)
                             ListTile(
                               contentPadding: const EdgeInsetsDirectional.only(
-                                  start: 58, end: 16),
+                                  start: 30, end: 16),
+                              leading: Icon(
+                                  menuIconFor(child, isSubmenu: true),
+                                  size: 20),
                               title: Text(child.name),
                               selected: identical(child, active) &&
                                   identical(item, activeParent),

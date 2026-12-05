@@ -12,6 +12,7 @@ import 'package:petcare_services/core/network/api_config.dart';
 import 'package:petcare_services/data/datasources/auth_remote_data_source.dart';
 import 'package:petcare_services/data/datasources/cart_remote_data_source.dart';
 import 'package:petcare_services/data/datasources/catalog_remote_data_source.dart';
+import 'package:petcare_services/data/mappers/product_record_mapper.dart';
 import 'package:petcare_services/data/repositories/admin_module_repository_impl.dart';
 import 'package:petcare_services/data/repositories/auth_repository_impl.dart';
 import 'package:petcare_services/data/repositories/cart_repository_impl.dart';
@@ -21,8 +22,6 @@ import 'package:petcare_services/domain/entities/models.dart';
 import 'package:petcare_services/domain/repositories/auth_repository.dart';
 import 'package:petcare_services/domain/repositories/cart_repository.dart';
 import 'package:petcare_services/domain/repositories/catalog_repository.dart';
-import 'package:petcare_services/domain/usecases/get_brand_names_use_case.dart';
-import 'package:petcare_services/domain/usecases/get_products_use_case.dart';
 import 'package:petcare_services/presentation/app.dart';
 import 'package:petcare_services/presentation/home/views/admin_module_screen.dart';
 import 'package:petcare_services/presentation/home/views/module_record_group.dart';
@@ -33,9 +32,7 @@ import 'package:petcare_services/presentation/shared/widgets/blueprint_product_c
 import 'package:petcare_services/presentation/shared/widgets/product_card.dart';
 import 'package:petcare_services/presentation/shared/widgets/search_filter_dropdown.dart';
 import 'package:petcare_services/presentation/orders/viewmodels/cart_view_model.dart';
-import 'package:petcare_services/presentation/orders/viewmodels/create_order_view_model.dart';
 import 'package:petcare_services/presentation/orders/views/product_detail_screen.dart';
-import 'package:petcare_services/presentation/orders/views/create_order_screen.dart';
 import 'package:petcare_services/presentation/orders/views/checkout_screen.dart';
 import 'package:petcare_services/presentation/orders/views/cart_screen.dart';
 
@@ -618,7 +615,9 @@ void main() {
     await tester.ensureVisible(save);
     await tester.tap(save);
     await tester.pumpAndSettle();
+    // Read-only fields are sent back with their loaded values.
     expect(submitted, {
+      'transferNo': 'TRF-00000027',
       'receipts': [receipt]
     });
   });
@@ -734,7 +733,9 @@ void main() {
     await tester.tap(save);
     await tester.pumpAndSettle();
 
+    // The read-only reference goes back unchanged, as loaded.
     expect(submitted, {
+      'reference': 'Adjustment 7',
       'notes': 'Recount',
       'items': [line],
     });
@@ -959,7 +960,7 @@ void main() {
     await tester.tap(save);
     await tester.pumpAndSettle();
     expect(writes, isEmpty);
-    expect(find.text('Enter Product SKU'), findsOneWidget);
+    expect(find.text('Product SKU is required'), findsOneWidget);
 
     final sku = find.byType(TextFormField).first;
     await tester.enterText(sku, 'FISH-1');
@@ -967,8 +968,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(writes.single.url.path, '/products/platform/v1/api/products');
     expect(writes.single.body, contains('name="sku"\r\n\r\nFISH-1'));
-    expect(writes.single.body, isNot(contains('name="hsnCode"')));
-    expect(find.text('sku: SKU already exists'), findsOneWidget);
+    // Every blueprint field is sent, empty ones included.
+    expect(writes.single.body, contains('name="hsnCode"'));
+    expect(find.text('SKU already exists'), findsOneWidget);
 
     await tester.enterText(sku, 'FISH-2');
     await tester.enterText(find.byType(TextFormField).last, '2309');
@@ -1305,12 +1307,16 @@ void main() {
     await tester.pageBack();
     await tester.pumpAndSettle();
 
+    // Tapping a record runs its view action (before edit).
     final productCard = find.byType(BlueprintProductCard);
     await tester.tapAt(tester.getTopLeft(productCard) + const Offset(6, 6));
     await tester.pumpAndSettle();
-    expect(find.text('Edit Product'), findsOneWidget);
-    expect(find.text('Ocean Fish from API'), findsOneWidget);
-    expect(find.text('100'), findsWidgets);
+    if (find.text('VAR-42').evaluate().isNotEmpty) {
+      await tester.tap(find.text('VAR-42'));
+      await tester.pumpAndSettle();
+    }
+    expect(find.text('Detail from API'), findsOneWidget);
+    expect(find.text('Edit Product'), findsNothing);
     await tester.pageBack();
     await tester.pumpAndSettle();
 
@@ -1337,7 +1343,8 @@ void main() {
     expect(
         requests.where((request) =>
             request == 'GET /products/platform/v1/api/products/SKU-42'),
-        hasLength(2));
+        // Loaded once, by the Edit form (tapping the card opens View).
+        hasLength(1));
 
     await tester.tap(find.byTooltip('Remove Product'));
     await tester.pumpAndSettle();
@@ -1859,7 +1866,9 @@ void main() {
               },
             ],
           };
-        case '/products/blueprint/v1/brandsEditForm':
+        // {service}/blueprint/{version}/{name}: /api/... first, then the
+        // /{service}/api/blueprint/{name} fallback on 404.
+        case '/api/products/blueprint/v1/brandsEditForm':
           return http.Response('', 404);
         case '/products/api/blueprint/brandsEditForm':
           payload = {
@@ -1953,7 +1962,7 @@ void main() {
     await tester.tap(find.text('Create'));
     await tester.pumpAndSettle();
     expect(calls.sublist(2), [
-      'GET /products/blueprint/v1/brandsEditForm',
+      'GET /api/products/blueprint/v1/brandsEditForm',
       'GET /products/api/blueprint/brandsEditForm',
     ]);
     final general = tester.getTopLeft(find.text('General Information'));
@@ -1971,9 +1980,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
-    expect(find.text('Enter Brand Code'), findsOneWidget);
-    expect(find.text('Select Product Type'), findsOneWidget);
-    expect(find.text('Select Pet Type'), findsOneWidget);
+    expect(find.text('Brand Code is required'), findsOneWidget);
+    expect(find.text('Product Type is required'), findsOneWidget);
+    expect(find.text('Pet Type is required'), findsOneWidget);
     expect(created, isFalse);
     final fields = find.byType(TextFormField);
     await tester.enterText(fields.first, 'EX-001');
@@ -2122,9 +2131,6 @@ void main() {
     final catalog =
         CatalogRepositoryImpl(CatalogRemoteDataSource(client: client))
             .forModule(configuration);
-    await catalog.getProducts(bearerToken: 'token');
-    await catalog.getProducts(
-        bearerToken: 'token', filters: const ProductFilters(query: 'k'));
     await catalog.getProductDetail(bearerToken: 'token', upc: 'DOG-001');
     final cart = CartRepositoryImpl(CartRemoteDataSource(client: client))
         .forModule(configuration);
@@ -2136,8 +2142,6 @@ void main() {
     expect(requests, [
       'GET /order-table',
       'GET /order-search',
-      'GET /catalog/v1/configured-products',
-      'GET /catalog/v1/configured-search',
       'GET /catalog/v1/view/DOG-001',
       'POST /orders/v1/configured-add',
       'GET /orders/v1/configured-cart',
@@ -2762,84 +2766,6 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Create Order refreshes backend filters and submits option codes',
-      (tester) async {
-    var optionsRequests = 0;
-    final client = MockClient((request) async {
-      expect(request.headers['authorization'], 'Bearer token');
-      if (request.url.path == '/search-blueprint') {
-        return http.Response(
-            jsonEncode({
-              'searchForm': [
-                {'field': 'q', 'fieldType': 'textBox'},
-                {
-                  'field': 'categoryCode',
-                  'fieldType': 'cascadeDropDown',
-                  'displayName': 'Catalog category',
-                  'api': '/catalog/platform/{version}/api/categories',
-                  'dropdownCode': 'code',
-                  'dropdownValue': 'name',
-                },
-              ],
-            }),
-            200);
-      }
-      expect(request.url.path, '/catalog/platform/v1/api/categories');
-      optionsRequests++;
-      return http.Response(
-          jsonEncode({
-            'records': [
-              {
-                'code': 'category-$optionsRequests',
-                // Options are fetched with the page and again on every
-                // Filters-box open, so each fetch returns a new name.
-                'name': 'Food v$optionsRequests',
-              },
-            ],
-          }),
-          200);
-    });
-    final repository =
-        AdminModuleRepositoryImpl((_) async => [], client: client);
-    final catalog = _FakeCatalogRepository();
-    await tester.pumpWidget(MaterialApp(
-      home: CreateOrderScreen(
-        bearerToken: 'token',
-        catalogRepository: catalog,
-        cart: CartViewModel(catalog),
-        loadSearchFilters: () => repository.loadSearchFilters(
-          'token',
-          const MenuItem(
-            code: 'createOrder',
-            name: 'Create Order',
-            searchBlueprintUrl: '/search-blueprint',
-          ),
-        ),
-      ),
-    ));
-    await tester.pumpAndSettle();
-    final filters = find.byTooltip('Filters');
-    final dropdown = find.byType(SearchFilterDropdown);
-    await tester.tap(filters);
-    await tester.pumpAndSettle();
-    await tester.tap(dropdown);
-    await tester.pumpAndSettle();
-    final picked = optionsRequests;
-    await tester.tap(find.text('Food v$picked').last);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Apply filters'));
-    await tester.pumpAndSettle();
-    expect(catalog.lastProductQuery['categoryCode'], 'category-$picked');
-
-    await tester.tap(filters);
-    await tester.pumpAndSettle();
-    await tester.tap(dropdown);
-    await tester.pumpAndSettle();
-    expect(optionsRequests, picked + 1, reason: 'reopening refetches options');
-    expect(find.text('Food v${picked + 1}'), findsWidgets);
-    expect(find.text('Food v$picked'), findsNothing);
-  });
-
   testWidgets('admin submenu restores a cached data link and shows records',
       (tester) async {
     final paths = <String>[];
@@ -2944,126 +2870,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('FILTERED-456'), findsOneWidget);
     expect(paths.last, '/orders/platform/v1/api/search');
-  });
-
-  testWidgets('back from product search restores the original product details',
-      (tester) async {
-    final catalog = _FakeCatalogRepository()
-      ..products = const [
-        Product(name: 'Kibble', upc: 'DOG-001'),
-        Product(name: 'Treats', upc: 'DOG-002'),
-      ];
-    await tester.pumpWidget(MaterialApp(
-      home: CreateOrderScreen(
-        bearerToken: 'token',
-        catalogRepository: catalog,
-        cart: CartViewModel(catalog),
-      ),
-    ));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Kibble'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Search products'));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), 't');
-    await tester.pump(const Duration(milliseconds: 400));
-    await tester.pumpAndSettle();
-    expect(find.text('Treats'), findsOneWidget);
-    expect(find.text('Kibble'), findsNothing);
-
-    await tester.pageBack();
-    await tester.pumpAndSettle();
-    expect(find.text('Product Details'), findsOneWidget);
-    expect(find.text('Kibble'), findsWidgets);
-    expect(find.text('Treats'), findsNothing);
-  });
-
-  testWidgets('typing one letter filters products without submitting',
-      (tester) async {
-    final catalog = _FakeCatalogRepository()
-      ..products = const [
-        Product(name: 'Kibble'),
-        Product(name: 'Treats'),
-      ];
-    await tester.pumpWidget(MaterialApp(
-      home: CreateOrderScreen(
-        bearerToken: 'token',
-        catalogRepository: catalog,
-        cart: CartViewModel(catalog),
-      ),
-    ));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byIcon(Icons.search_rounded));
-    await tester.pumpAndSettle();
-    final search = find.byType(TextField);
-    await tester.enterText(search, 'k');
-    await tester.pump(const Duration(milliseconds: 400));
-    await tester.pumpAndSettle();
-    expect(find.text('Kibble'), findsOneWidget);
-    expect(find.text('Treats'), findsNothing);
-
-    await tester.enterText(search, 'tr');
-    await tester.pump(const Duration(milliseconds: 400));
-    await tester.pumpAndSettle();
-    expect(find.text('Treats'), findsOneWidget);
-    expect(find.text('Kibble'), findsNothing);
-
-    await tester.enterText(search, '');
-    await tester.pump(const Duration(milliseconds: 400));
-    await tester.pumpAndSettle();
-    expect(find.text('Kibble'), findsOneWidget);
-    expect(find.text('Treats'), findsOneWidget);
-  });
-
-  testWidgets(
-      'a pending details add shows a loader and counts only once confirmed',
-      (tester) async {
-    final pendingAdd = Completer<void>();
-    final catalog = _FakeCatalogRepository()
-      ..products = const [Product(name: 'Test kibble', upc: '2000000000243')]
-      ..pendingAdd = pendingAdd.future;
-    await tester.pumpWidget(MaterialApp(
-      home: CreateOrderScreen(
-        bearerToken: 'token',
-        catalogRepository: catalog,
-        cart: CartViewModel(catalog),
-      ),
-    ));
-    await tester.pumpAndSettle();
-    expect(
-      tester.getBottomRight(find.widgetWithText(FilledButton, 'Add +')).dy,
-      lessThan(tester.getTopLeft(find.text('Test kibble')).dy),
-    );
-    await tester.tap(find.text('Test kibble'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Add +'));
-    await tester.pump();
-    // Not counted until the server confirms; the button shows a loader.
-    expect(find.text('Cart'), findsOneWidget);
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
-    expect(catalog.cartUpdates, [
-      {'upc': '2000000000243', 'quantity': 1},
-    ]);
-
-    // The product card shares the same state: busy there too, and a second
-    // tap sends nothing.
-    await tester.pageBack();
-    await tester.pump();
-    await tester.pump(const Duration(seconds: 1));
-    expect(find.byType(ProductDetailScreen), findsNothing);
-    expect(find.text('Cart'), findsOneWidget);
-    final add = find.byType(FilledButton).first;
-    expect(tester.widget<FilledButton>(add).onPressed, isNull);
-    await tester.tap(add, warnIfMissed: false);
-    expect(catalog.cartUpdates, hasLength(1));
-
-    final readsBefore = catalog.cartReads;
-    pendingAdd.completeError(Exception('Cart update rejected'));
-    await tester.pumpAndSettle();
-    expect(find.text('Cart'), findsOneWidget);
-    expect(find.text('Add +'), findsOneWidget);
-    // A failed request reloads the cart from the server.
-    expect(catalog.cartReads, greaterThan(readsBefore));
   });
 
   testWidgets('wide product details scroll independently of the gallery',
@@ -3197,41 +3003,13 @@ void main() {
     expect(requests.last.headers['authorization'], 'Bearer token');
   });
 
-  test('catalog data source calls the configured data API', () async {
-    http.Request? request;
-    final source = CatalogRemoteDataSource(client: MockClient((value) async {
-      request = value;
-      return http.Response(
-          jsonEncode([
-            {'productName': 'Healthy Dog Food'}
-          ]),
-          200);
-    }));
-    await source.getProducts(
-      'token',
-      const {'q': 'food', 'brandName': 'PetWork', 'petType': 'Dog'},
-    );
-    expect(request!.url.path, '/catalog/platform/v1/api/product');
-    expect(request!.headers['authorization'], 'Bearer token');
-    expect(request!.url.queryParameters['q'], 'food');
-    expect(request!.url.queryParameters['brandName'], 'PetWork');
-    expect(request!.url.queryParameters['petType'], 'Dog');
-  });
-
   test('maps backend image fields for base-url image loading', () async {
-    final repository = CatalogRepositoryImpl(
-      CatalogRemoteDataSource(
-          client: MockClient((_) async => http.Response(
-                jsonEncode([
-                  {
-                    'productName': 'Healthy Dog Food',
-                    'imageUrl': '/product-images/dog-food.png',
-                  },
-                ]),
-                200,
-              ))),
-    );
-    final products = await repository.getProducts(bearerToken: 'token');
+    final products = [
+      productFromRecord({
+        'productName': 'Healthy Dog Food',
+        'imageUrl': '/product-images/dog-food.png',
+      }),
+    ];
     expect(products.single.mainImage, '/product-images/dog-food.png');
     expect(
       ApiConfig.resolveImageUrl(products.single.mainImage),
@@ -3241,23 +3019,16 @@ void main() {
 
   test('maps JSON-encoded backend image metadata for base-url loading',
       () async {
-    final repository = CatalogRepositoryImpl(
-      CatalogRemoteDataSource(
-          client: MockClient((_) async => http.Response(
-                jsonEncode([
-                  {
-                    'productName': 'Healthy Dog Food',
-                    'mainImage': '/product-images/dog-food.png',
-                    'subImages': [
-                      {'mediaUrl': '/product-images/dog-food-side.png'},
-                      {'mediaUrl': '/product-images/dog-food-back.png'},
-                    ],
-                  },
-                ]),
-                200,
-              ))),
-    );
-    final products = await repository.getProducts(bearerToken: 'token');
+    final products = [
+      productFromRecord({
+        'productName': 'Healthy Dog Food',
+        'mainImage': '/product-images/dog-food.png',
+        'subImages': [
+          {'mediaUrl': '/product-images/dog-food-side.png'},
+          {'mediaUrl': '/product-images/dog-food-back.png'},
+        ],
+      }),
+    ];
     expect(
       ApiConfig.resolveImageUrl(products.single.mainImage),
       '${ApiConfig.baseUrl}/product-images/dog-food.png',
@@ -3288,10 +3059,93 @@ void main() {
           }),
           200);
     }));
-    final detail = await source.getProductDetail('token', 'DOG-001');
+    final detail = await source.getProductDetail('token', upc: 'DOG-001');
     expect(request!.url.path, '/catalog/platform/v1/api/product/DOG-001');
     expect(request!.headers['authorization'], 'Bearer token');
     expect(detail['productDetails'], 'Complete nutrition for dogs');
+  });
+
+  test('product page looks a variant up by variant id, then by UPC', () async {
+    final paths = <String>[];
+    var missing = 'VAR-7';
+    final client = MockClient((request) async {
+      paths.add(request.url.path);
+      if (request.url.path.endsWith('/$missing')) {
+        return http.Response(jsonEncode({'detail': 'UPC code not found'}), 404);
+      }
+      return http.Response(jsonEncode({'productName': 'Kibble'}), 200);
+    });
+    // The view action names the record by {recordId}, mapped to the UPC.
+    final source = CatalogRemoteDataSource(client: client).forModule(
+      const AdminModuleConfiguration(
+        item: MenuItem(code: 'store', name: 'Store products'),
+        blueprint: {
+          'mappings': {'recordId': 'upc'},
+          'rowLevelactions': [
+            {
+              'action': 'view',
+              'dataApi': '/inventory/api/variants/{recordId}',
+              'display': false,
+            },
+          ],
+        },
+        actions: [],
+      ),
+    );
+
+    missing = 'nothing';
+    final detail = await source.getProductDetail('token',
+        upc: '890001', variantId: 'VAR-7');
+    expect(detail['productName'], 'Kibble');
+    expect(paths, ['/inventory/api/variants/VAR-7']);
+
+    // "Not found" by variant id: the UPC is tried next.
+    paths.clear();
+    missing = 'VAR-7';
+    await source.getProductDetail('token', upc: '890001', variantId: 'VAR-7');
+    expect(paths,
+        ['/inventory/api/variants/VAR-7', '/inventory/api/variants/890001']);
+
+    // A product with only a UPC still works.
+    paths.clear();
+    await source.getProductDetail('token', upc: '890001');
+    expect(paths, ['/inventory/api/variants/890001']);
+  });
+
+  test('row actions name a pack size by variant id first, then by UPC', () {
+    const config = AdminModuleConfiguration(
+      item: MenuItem(code: 'store', name: 'Store products'),
+      blueprint: {
+        'mappings': {'recordId': 'upc'},
+      },
+      actions: [],
+    );
+    expect(
+      config.recordEndpoints('/variants/{recordId}',
+          {'id': 'row-1', 'upc': '890001', 'variantId': 'VAR-7'}),
+      ['/variants/VAR-7', '/variants/890001'],
+    );
+    // Only a UPC, or only a variant id nested in the row.
+    expect(config.recordEndpoints('/variants/{recordId}', {'upc': '890001'}),
+        ['/variants/890001']);
+    expect(
+      config.recordEndpoints('/variants/{recordId}', {
+        'variant': {'id': 'VAR-9'}
+      }),
+      ['/variants/VAR-9'],
+    );
+    // A product with one variant uses that variant's ids.
+    expect(
+      config.recordEndpoints('/x/{upc}', {
+        'variants': [
+          {'variantId': 'VAR-1', 'upc': '111'}
+        ]
+      }),
+      ['/x/VAR-1', '/x/111'],
+    );
+    // Non-pack ids (orders) are untouched.
+    expect(config.recordEndpoints('/orders/{orderId}', {'orderId': 'O-1'}),
+        ['/orders/O-1']);
   });
 
   test('setQuantity POSTs the new total to CART_API with token and headers',
@@ -3390,25 +3244,6 @@ void main() {
       ApiConfig.resolveImageUrl('/images/dog-food.png'),
       '${ApiConfig.baseUrl}/images/dog-food.png',
     );
-  });
-
-  test('CreateOrderViewModel loads products and the shared cart', () async {
-    final catalog = _FakeCatalogRepository()
-      ..products = const [Product(name: 'Kibble', upc: 'DOG-001')]
-      ..cartItems = const [
-        CartItem(product: Product(name: 'Kibble', upc: 'DOG-001'), quantity: 2),
-      ];
-    final cart = CartViewModel(catalog);
-    final viewModel = CreateOrderViewModel(
-      GetProductsUseCase(catalog),
-      GetBrandNamesUseCase(catalog),
-      cart: cart,
-    );
-
-    await viewModel.load('token');
-    expect(viewModel.products.single.name, 'Kibble');
-    expect(cart.quantityOf(viewModel.products.single), 2);
-    expect(viewModel.cartItemCount, 2);
   });
 
   test('add, +, − send the new total; − on 1 sends DELETE, never POST 0',
@@ -3556,27 +3391,16 @@ class _FakeCatalogRepository implements CatalogRepository, CartRepository {
   List<Product> products = const [];
   Future<void>? pendingAdd;
   @override
-  Future<List<Product>> getProducts({
-    required String bearerToken,
-    ProductFilters filters = const ProductFilters(),
-  }) async {
-    lastProductQuery = filters.queryParameters;
-    final query = lastProductQuery['q']?.toLowerCase() ?? '';
-    return products
-        .where((product) => product.name.toLowerCase().contains(query))
-        .toList();
-  }
-
-  @override
-  Future<List<String>> getBrandNames({required String bearerToken}) async =>
-      const [];
-
-  @override
   Future<Product> getProductDetail({
     required String bearerToken,
-    required String upc,
+    String? upc,
+    String? variantId,
   }) async =>
-      products.where((product) => product.upc == upc).firstOrNull ??
+      products
+          .where((product) =>
+              (variantId != null && product.variantId == variantId) ||
+              (upc != null && product.upc == upc))
+          .firstOrNull ??
       const Product(name: 'Test product');
 
   int cartReads = 0;

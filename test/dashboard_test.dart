@@ -450,7 +450,6 @@ void main() {
         },
         openRow: (_, __, ___) async {},
         drawer: const Drawer(),
-        onLogout: () {},
       ),
     ));
     await tester.pumpAndSettle();

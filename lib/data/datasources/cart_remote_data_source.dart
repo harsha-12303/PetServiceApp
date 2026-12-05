@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import '../../api/api_exception.dart' show extractErrorMessage;
 import '../../core/errors/app_exception.dart';
 import '../../core/network/api_config.dart';
+import '../../core/network/session_events.dart';
 import '../../domain/entities/models.dart';
 import '../../domain/entities/store_checkout.dart';
 import '../../domain/repositories/admin_module_repository.dart';
@@ -195,6 +196,7 @@ class CartRemoteDataSource {
         .timeout(timeout);
     final reply = _decode(response);
     final status = response.statusCode;
+    reportStatus(status);
     if (status < 200 || status >= 300) {
       throw AppException(extractErrorMessage(reply, status), status);
     }

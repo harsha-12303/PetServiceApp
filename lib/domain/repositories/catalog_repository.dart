@@ -5,16 +5,14 @@ abstract interface class ConfigurableOrderCatalog {
   CatalogRepository forModule(AdminModuleConfiguration configuration);
 }
 
+/// Product details for the product page, through the module blueprint's
+/// view action. Product lists come from the blueprint's dataApi.
 abstract class CatalogRepository {
-  Future<List<Product>> getProducts({
-    required String bearerToken,
-    ProductFilters filters = const ProductFilters(),
-  });
-
-  Future<List<String>> getBrandNames({required String bearerToken});
-
+  /// A product's details by its pack size: the variant id first, else the
+  /// UPC (each is tried when the other is not found).
   Future<Product> getProductDetail({
     required String bearerToken,
-    required String upc,
+    String? upc,
+    String? variantId,
   });
 }

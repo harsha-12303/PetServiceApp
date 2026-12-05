@@ -3,6 +3,42 @@ import 'dart:convert';
 /// Batch size for the typed record API. Pages start at 0.
 const pageSize = 24;
 
+/// Whether a list endpoint has a page after [page] (0-based), checked in
+/// order: `hasNext`, `!last`, `totalPages`, a total (`total`, `totalCount`,
+/// `totalRecords`, `totalElements` or the `X-Total-Count` header), else a
+/// full page of [size] means there may be more.
+bool hasNextPage({
+  required Object? body,
+  Map<String, String> headers = const {},
+  required int page,
+  required int received,
+  int size = pageSize,
+}) {
+  final metadata = _recordPageMetadata(body);
+  final hasNext = _flag(metadata['hasNext']);
+  if (hasNext != null) return hasNext;
+  final last = _flag(metadata['last']);
+  if (last != null) return !last;
+  final totalPages = _positiveInt(metadata['totalPages']);
+  if (totalPages != null) return page + 1 < totalPages;
+  final header = headers.entries
+      .where((entry) => entry.key.toLowerCase() == 'x-total-count')
+      .firstOrNull;
+  final total = _positiveInt(metadata['total']) ??
+      _positiveInt(metadata['totalCount']) ??
+      _positiveInt(metadata['totalRecords']) ??
+      _positiveInt(metadata['totalElements']) ??
+      _positiveInt(header?.value);
+  if (total != null) return page * size + received < total;
+  return received >= size && size > 0;
+}
+
+bool? _flag(Object? value) => switch (value) {
+      true || 'true' => true,
+      false || 'false' => false,
+      _ => null,
+    };
+
 /// Recognizes the list envelopes used by blueprint and catalogue endpoints.
 List<dynamic>? findRecordList(Object? payload) {
   if (payload is List) return payload;

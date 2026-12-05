@@ -14,36 +14,11 @@ class CatalogRepositoryImpl
       CatalogRepositoryImpl(_remote.forModule(configuration));
 
   @override
-  Future<List<Product>> getProducts({
-    required String bearerToken,
-    ProductFilters filters = const ProductFilters(),
-  }) async {
-    final records =
-        await _remote.getProducts(bearerToken, filters.queryParameters);
-    return records
-        .whereType<Map>()
-        .map(productFromRecord)
-        .toList(growable: false);
-  }
-
-  @override
-  Future<List<String>> getBrandNames({required String bearerToken}) async {
-    final records = await _remote.getBrands(bearerToken);
-    return records
-        .map((record) => record is Map
-            ? record['brandName']?.toString()
-            : record?.toString())
-        .whereType<String>()
-        .where((name) => name.isNotEmpty)
-        .toSet()
-        .toList()
-      ..sort();
-  }
-
-  @override
   Future<Product> getProductDetail({
     required String bearerToken,
-    required String upc,
+    String? upc,
+    String? variantId,
   }) async =>
-      productFromRecord(await _remote.getProductDetail(bearerToken, upc));
+      productFromRecord(await _remote.getProductDetail(bearerToken,
+          upc: upc, variantId: variantId));
 }

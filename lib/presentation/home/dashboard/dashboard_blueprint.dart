@@ -149,7 +149,7 @@ class DashboardWidget {
   String get id => text('widgetId') ?? title;
   String get title => text('displayName') ?? _humanize(text('widgetId')) ?? '';
   String? get viewAll =>
-      dashboardText(dashboardMap(json['viewAll'])['blueprintApi']);
+      dashboardText(blueprintLinkOf(dashboardMap(json['viewAll'])));
   String? get recordIdField =>
       dashboardText(dashboardMap(json['mappings'])['recordId']);
   String? text(String key) => dashboardText(json[key]);
@@ -198,7 +198,7 @@ class DashboardAction {
   final DashboardJson json;
   String get name => dashboardText(json['action']) ?? '';
   String get title => dashboardText(json['displayName']) ?? name;
-  String? get blueprintApi => dashboardText(json['blueprintApi']);
+  String? get blueprintApi => dashboardText(blueprintLinkOf(json));
   String? get dataApi => dashboardText(json['dataApi']);
   String? get icon =>
       dashboardText(json['iconName']) ?? dashboardText(json['iconToolTip']);
