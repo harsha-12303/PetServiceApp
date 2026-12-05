@@ -87,11 +87,13 @@ class SearchDateField extends StatelessWidget {
     required this.field,
     required this.value,
     required this.onChanged,
+    this.compact = false,
   });
 
   final SearchFilterField field;
   final String? value;
   final ValueChanged<String?> onChanged;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -114,7 +116,7 @@ class SearchDateField extends StatelessWidget {
         decoration: searchFieldDecoration(
           label: field.label,
           hint: field.placeholder ?? 'Select date',
-          icon: Icons.event_outlined,
+          icon: compact ? null : Icons.event_outlined,
           suffix: current == null
               ? null
               : IconButton(
