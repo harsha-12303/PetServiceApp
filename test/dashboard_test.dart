@@ -14,12 +14,13 @@ import 'package:petcare_services/data/repositories/auth_repository_impl.dart';
 import 'package:petcare_services/data/repositories/catalog_repository_impl.dart';
 import 'package:petcare_services/domain/entities/models.dart';
 import 'package:petcare_services/domain/repositories/admin_module_repository.dart';
-import 'package:petcare_services/domain/repositories/cart_quantity_store.dart';
 import 'package:petcare_services/presentation/home/dashboard/dashboard_blueprint.dart';
 import 'package:petcare_services/presentation/home/dashboard/dashboard_cards.dart';
 import 'package:petcare_services/presentation/home/dashboard/dashboard_data.dart';
 import 'package:petcare_services/presentation/home/dashboard/dashboard_screen.dart';
 import 'package:petcare_services/presentation/home/views/petwork_home_screen.dart';
+
+import 'support/fake_cart_repository.dart';
 
 const _session = AppSession(
   tokens: AuthTokens(bearerToken: 'token', refreshToken: '', expiresIn: ''),
@@ -601,7 +602,7 @@ void main() {
       ]),
       catalogRepository:
           CatalogRepositoryImpl(CatalogRemoteDataSource(client: client)),
-      cartQuantityStore: _NoCart(),
+      cartRepository: FakeCartRepository(),
       adminModuleRepository: repository,
     )));
     await tester.pumpAndSettle();
@@ -668,7 +669,7 @@ void main() {
         session: _session,
         catalogRepository:
             CatalogRepositoryImpl(CatalogRemoteDataSource(client: client)),
-        cartQuantityStore: _NoCart(),
+        cartRepository: FakeCartRepository(),
         adminModuleRepository:
             AdminModuleRepositoryImpl((_) async => [], client: client),
         loginScreenBuilder: () => const Scaffold(body: Text('Sign in')),
@@ -710,10 +711,3 @@ void main() {
   });
 }
 
-class _NoCart implements CartQuantityStore {
-  @override
-  Future<Map<String, int>> loadQuantities() async => {};
-
-  @override
-  Future<void> saveQuantity(String upc, int quantity) async {}
-}

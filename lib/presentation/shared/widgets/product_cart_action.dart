@@ -17,15 +17,19 @@ class ProductCartAction extends StatelessWidget {
   /// The add button's text (the blueprint action's displayName).
   final String label;
   final int quantity;
+
+  /// This line has a request in flight: buttons off, small loader shown.
   final bool isUpdating;
   final VoidCallback onIncrease;
+
+  /// "−", which removes the line when [quantity] is 1.
   final VoidCallback onDecrease;
   final VoidCallback onAdd;
 
   @override
   Widget build(BuildContext context) {
     if (quantity > 0) {
-      return _ProductQuantityStepper(
+      return CartQuantityStepper(
         quantity: quantity,
         isUpdating: isUpdating,
         onIncrease: onIncrease,
@@ -43,73 +47,101 @@ class ProductCartAction extends StatelessWidget {
           textStyle: const TextStyle(fontSize: 12),
         ),
         onPressed: isUpdating ? null : onAdd,
-        child: Text(label),
+        child: isUpdating
+            ? const SizedBox.square(
+                dimension: 14,
+                child: CircularProgressIndicator(
+                    strokeWidth: 2, color: AppColors.primary),
+              )
+            : Text(label),
       ),
     );
   }
 }
 
-class _ProductQuantityStepper extends StatelessWidget {
-  const _ProductQuantityStepper({
+/// − qty + for a cart line. At quantity 1 the "−" becomes a trash icon
+/// (removing the line); while [isUpdating] both buttons are disabled and a
+/// small loader replaces the quantity.
+class CartQuantityStepper extends StatelessWidget {
+  const CartQuantityStepper({
+    super.key,
     required this.quantity,
     required this.isUpdating,
     required this.onIncrease,
     required this.onDecrease,
+    this.height = 32,
+    this.buttonWidth = 26,
+    this.countWidth = 26,
+    this.iconSize = 16,
+    this.fontSize = 14,
+    this.radius = 5,
   });
+
   final int quantity;
   final bool isUpdating;
   final VoidCallback onIncrease;
   final VoidCallback onDecrease;
+  final double height;
+  final double buttonWidth;
+  final double countWidth;
+  final double iconSize;
+  final double fontSize;
+  final double radius;
+
+  bool get _removes => quantity <= 1;
 
   @override
   Widget build(BuildContext context) => Container(
-        height: 32,
+        height: height,
         decoration: BoxDecoration(
           color: AppColors.primary,
-          borderRadius: BorderRadius.circular(5),
+          borderRadius: BorderRadius.circular(radius),
         ),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          _ProductQuantityButton(
-            icon: Icons.remove,
-            tooltip: 'Decrease quantity',
+          _button(
+            icon: _removes ? Icons.delete_outline_rounded : Icons.remove,
+            tooltip: _removes ? 'Remove from cart' : 'Decrease quantity',
             onPressed: isUpdating ? null : onDecrease,
           ),
           SizedBox(
-            width: 26,
+            width: countWidth,
             child: Center(
-              child: Text('$quantity',
-                  style: const TextStyle(
-                      color: AppColors.onPrimary, fontWeight: FontWeight.w800)),
+              child: isUpdating
+                  ? SizedBox.square(
+                      dimension: (fontSize + 2).clamp(10, 18),
+                      child: const CircularProgressIndicator(
+                          strokeWidth: 2, color: AppColors.onPrimary),
+                    )
+                  : Text('$quantity',
+                      semanticsLabel: 'Quantity $quantity',
+                      style: TextStyle(
+                          color: AppColors.onPrimary,
+                          fontSize: fontSize,
+                          fontWeight: FontWeight.w800)),
             ),
           ),
-          _ProductQuantityButton(
+          _button(
             icon: Icons.add,
             tooltip: 'Increase quantity',
             onPressed: isUpdating ? null : onIncrease,
           ),
         ]),
       );
-}
 
-class _ProductQuantityButton extends StatelessWidget {
-  const _ProductQuantityButton({
-    required this.icon,
-    required this.tooltip,
-    required this.onPressed,
-  });
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback? onPressed;
-
-  @override
-  Widget build(BuildContext context) => IconButton(
+  Widget _button({
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback? onPressed,
+  }) =>
+      IconButton(
         tooltip: tooltip,
         onPressed: onPressed,
         color: AppColors.onPrimary,
-        disabledColor: AppColors.onPrimary,
+        disabledColor: AppColors.onPrimary.withValues(alpha: 0.55),
         visualDensity: VisualDensity.compact,
-        constraints: const BoxConstraints.tightFor(width: 26, height: 30),
+        constraints:
+            BoxConstraints.tightFor(width: buttonWidth, height: height),
         padding: EdgeInsets.zero,
-        icon: Icon(icon, size: 16),
+        icon: Icon(icon, size: iconSize),
       );
 }

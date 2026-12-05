@@ -13,6 +13,32 @@ String? upcIn(Map? map) {
   return null;
 }
 
+/// Keys a variant id may live under (never the product's own `id`).
+const variantIdKeys = ['variantId', 'varientId', 'variant_id'];
+
+String? variantIdIn(Map? map) {
+  if (map == null) return null;
+  for (final key in variantIdKeys) {
+    final value = map[key]?.toString().trim();
+    if (value != null && value.isNotEmpty) return value;
+  }
+  return null;
+}
+
+/// The variant id that belongs with [upcOfRecord]: the record's own, else
+/// that of the variant carrying the chosen UPC.
+String? variantIdOfRecord(Map record) {
+  final own = variantIdIn(record);
+  if (own != null) return own;
+  final upc = upcOfRecord(record);
+  final variants = record['variants'];
+  if (upc == null || variants is! List) return null;
+  for (final v in variants.whereType<Map>()) {
+    if (upcIn(v) == upc) return variantIdIn(v);
+  }
+  return null;
+}
+
 bool isDefaultProductVariant(Map variant) =>
     variant['isDefault']?.toString().toLowerCase() == 'true';
 
@@ -36,6 +62,7 @@ Product productFromRecord(Map record, {List<String>? imageUrls}) {
   return Product(
     name: record['productName']?.toString() ?? 'Unnamed product',
     upc: upcOfRecord(record),
+    variantId: variantIdOfRecord(record),
     mainImage: images.firstOrNull,
     imageUrls: images,
     description: record['productDetails']?.toString(),
@@ -54,6 +81,7 @@ Product productFromRecord(Map record, {List<String>? imageUrls}) {
         for (final v in (record['variants'] as List).whereType<Map>())
           ProductVariant(
             upc: upcIn(v),
+            variantId: variantIdIn(v),
             unitSize: v['unitSize']?.toString(),
             unitType: v['unitType']?.toString(),
             price: v['finalPrice'] ?? v['price'],

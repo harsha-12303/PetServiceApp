@@ -5,7 +5,7 @@ import '../../../data/datasources/saved_credentials_store.dart';
 import '../../../data/datasources/session_local_data_source.dart';
 import '../../../domain/repositories/admin_module_repository.dart';
 import '../../../domain/repositories/catalog_repository.dart';
-import '../../../domain/repositories/cart_quantity_store.dart';
+import '../../../domain/repositories/cart_repository.dart';
 import '../../home/views/petwork_home_screen.dart';
 import '../viewmodels/login_view_model.dart';
 import '../../shared/widgets/app_logo.dart';
@@ -15,7 +15,7 @@ class LoginScreen extends StatefulWidget {
     super.key,
     required this.viewModel,
     required this.catalogRepository,
-    required this.cartQuantityStore,
+    required this.cartRepository,
     this.adminModuleRepository,
     this.sessionCache,
     this.loginScreenBuilder,
@@ -27,7 +27,7 @@ class LoginScreen extends StatefulWidget {
 
   final LoginViewModel viewModel;
   final CatalogRepository catalogRepository;
-  final CartQuantityStore cartQuantityStore;
+  final CartRepository cartRepository;
   final AdminModuleRepository? adminModuleRepository;
   final SessionLocalDataSource? sessionCache;
   final Widget Function()? loginScreenBuilder;
@@ -102,7 +102,7 @@ class _LoginScreenState extends State<LoginScreen> {
         builder: (_) => PetWorkHomeScreen(
           session: session,
           catalogRepository: widget.catalogRepository,
-          cartQuantityStore: widget.cartQuantityStore,
+          cartRepository: widget.cartRepository,
           adminModuleRepository: widget.adminModuleRepository,
           onLogout: widget.sessionCache?.clear,
           loginScreenBuilder: widget.loginScreenBuilder,
@@ -138,7 +138,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       _card(),
                       const SizedBox(height: 20),
                       Text(
-                        '© ${DateTime.now().year} PetWork',
+                        '© ${DateTime.now().year} PetCited',
                         style: TextStyle(
                           color: Colors.white.withValues(alpha: 0.6),
                           fontSize: 12.5,
@@ -316,7 +316,7 @@ class _Brand extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text('PetWork',
+              Text('PetCited',
                   style: TextStyle(
                       color: Colors.white,
                       fontSize: 22,

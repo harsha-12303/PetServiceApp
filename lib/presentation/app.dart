@@ -8,7 +8,7 @@ import '../domain/entities/models.dart';
 import '../domain/repositories/admin_module_repository.dart';
 import '../domain/repositories/auth_repository.dart';
 import '../domain/repositories/catalog_repository.dart';
-import '../domain/repositories/cart_quantity_store.dart';
+import '../domain/repositories/cart_repository.dart';
 import '../domain/usecases/sign_in_use_case.dart';
 import 'auth/views/login_screen.dart';
 import 'auth/viewmodels/login_view_model.dart';
@@ -20,7 +20,7 @@ class PetCareApp extends StatelessWidget {
     super.key,
     required this.authRepository,
     required this.catalogRepository,
-    required this.cartQuantityStore,
+    required this.cartRepository,
     this.initialSession,
     this.sessionCache,
     this.adminModuleRepository,
@@ -31,7 +31,7 @@ class PetCareApp extends StatelessWidget {
 
   final AuthRepository authRepository;
   final CatalogRepository catalogRepository;
-  final CartQuantityStore cartQuantityStore;
+  final CartRepository cartRepository;
   final AppSession? initialSession;
   final SessionLocalDataSource? sessionCache;
   final AdminModuleRepository? adminModuleRepository;
@@ -42,14 +42,14 @@ class PetCareApp extends StatelessWidget {
     LoginScreen buildLoginScreen() => LoginScreen(
           viewModel: LoginViewModel(SignInUseCase(authRepository)),
           catalogRepository: catalogRepository,
-          cartQuantityStore: cartQuantityStore,
+          cartRepository: cartRepository,
           adminModuleRepository: adminModuleRepository,
           sessionCache: sessionCache,
           loginScreenBuilder: buildLoginScreen,
           credentialsStore: credentialsStore,
         );
     return MaterialApp(
-      title: 'PetCareServices',
+      title: 'PetCited',
       debugShowCheckedModeBanner: false,
       navigatorObservers: [dashboardRouteObserver],
       theme: AppTheme.light(textTheme),
@@ -58,7 +58,7 @@ class PetCareApp extends StatelessWidget {
           : PetWorkHomeScreen(
               session: initialSession!,
               catalogRepository: catalogRepository,
-              cartQuantityStore: cartQuantityStore,
+              cartRepository: cartRepository,
               adminModuleRepository: adminModuleRepository,
               onLogout: sessionCache?.clear,
               loginScreenBuilder: buildLoginScreen,

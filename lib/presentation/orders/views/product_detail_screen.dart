@@ -4,9 +4,8 @@ import '../../../core/constants/app_colors.dart';
 import '../../../core/network/api_config.dart';
 import '../../../domain/entities/models.dart';
 import '../../../domain/repositories/catalog_repository.dart';
-import '../../../domain/usecases/add_to_cart_use_case.dart';
-import '../../../domain/usecases/get_cart_items_use_case.dart';
 import '../../../domain/usecases/get_product_detail_use_case.dart';
+import '../../shared/widgets/product_cart_action.dart';
 import '../viewmodels/cart_view_model.dart';
 import '../viewmodels/product_detail_view_model.dart';
 import 'cart_screen.dart';
@@ -25,14 +24,16 @@ class ProductDetailScreen extends StatefulWidget {
     required this.product,
     required this.bearerToken,
     required this.catalogRepository,
-    this.cartViewModel,
+    required this.cart,
     this.onSearchRequested,
   });
 
   final Product product;
   final String bearerToken;
   final CatalogRepository catalogRepository;
-  final CartViewModel? cartViewModel;
+
+  /// The session's shared cart.
+  final CartViewModel cart;
   final VoidCallback? onSearchRequested;
 
   @override
@@ -41,7 +42,7 @@ class ProductDetailScreen extends StatefulWidget {
 
 class _ProductDetailScreenState extends State<ProductDetailScreen> {
   late final ProductDetailViewModel _viewModel;
-  late final CartViewModel _cartViewModel;
+  CartViewModel get _cart => widget.cart;
   bool _areSpecificationsExpanded = true;
 
   /// The pack size the user picked (null: the one they opened).
@@ -53,14 +54,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     _viewModel = ProductDetailViewModel(
       GetProductDetailUseCase(widget.catalogRepository),
     )..addListener(_refresh);
-    _cartViewModel = widget.cartViewModel ??
-        CartViewModel(
-          GetCartItemsUseCase(widget.catalogRepository),
-          AddToCartUseCase(widget.catalogRepository),
-          RemoveFromCartUseCase(widget.catalogRepository),
-        );
-    _cartViewModel.addListener(_refresh);
-    if (widget.cartViewModel == null) _cartViewModel.load(widget.bearerToken);
+    _cart.addListener(_refresh);
     final upc = widget.product.upc;
     if (upc != null && upc.isNotEmpty) {
       _viewModel.load(widget.bearerToken, upc);
@@ -70,7 +64,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
   @override
   void dispose() {
     _viewModel.removeListener(_refresh);
-    _cartViewModel.removeListener(_refresh);
+    _cart.removeListener(_refresh);
     super.dispose();
   }
 
@@ -86,13 +80,15 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     if (loaded == null) return base;
     String? pick(String? a, String? b) =>
         a != null && a.trim().isNotEmpty ? a : b;
-    final hasName = loaded.name.trim().isNotEmpty &&
-        loaded.name != 'Unnamed product';
+    final hasName =
+        loaded.name.trim().isNotEmpty && loaded.name != 'Unnamed product';
     return Product(
       name: hasName ? loaded.name : base.name,
       upc: pick(loaded.upc, base.upc),
+      variantId: pick(loaded.variantId, base.variantId),
       mainImage: pick(loaded.mainImage, base.mainImage),
-      imageUrls: loaded.imageUrls.isNotEmpty ? loaded.imageUrls : base.imageUrls,
+      imageUrls:
+          loaded.imageUrls.isNotEmpty ? loaded.imageUrls : base.imageUrls,
       description: pick(loaded.description, base.description),
       category: pick(loaded.category, base.category),
       brand: pick(loaded.brand, base.brand),
@@ -140,6 +136,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     return Product(
       name: p.name,
       upc: v.upc,
+      variantId: v.variantId,
       mainImage: images.firstOrNull ?? p.mainImage,
       imageUrls: images,
       description: p.description,
@@ -157,31 +154,26 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     );
   }
 
-  Future<void> _changeQuantity(int quantity) async {
-    final product =
-        _product.upc?.isNotEmpty == true ? _product : widget.product;
-    final upc = product.upc;
-    if (upc == null || upc.isEmpty) {
+  /// The pack size on screen, or the product that was opened.
+  Product get _cartProduct =>
+      _product.cartLineId != null ? _product : widget.product;
+
+  Future<void> _run(Future<String?> Function(String, Product) request) async {
+    final product = _cartProduct;
+    if (product.cartLineId == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('This product is unavailable to update.')),
       );
       return;
     }
-    final error = await _cartViewModel.changeQuantity(
-      bearerToken: widget.bearerToken,
-      item: CartItem(product: product, quantity: _quantity),
-      quantity: quantity,
-    );
+    final error = await request(widget.bearerToken, product);
     if (!mounted || error == null) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
   }
 
-  String? get _upc =>
-      _product.upc?.isNotEmpty == true ? _product.upc : widget.product.upc;
+  int get _quantity => _cart.quantityOf(_cartProduct);
 
-  int get _quantity => _cartViewModel.quantityFor(_upc);
-
-  int get _cartItemCount => _cartViewModel.itemCount;
+  int get _cartItemCount => _cart.itemCount;
 
   @override
   Widget build(BuildContext context) {
@@ -189,11 +181,10 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     final product = _product;
     final cartAction = _StickyCartAction(
       quantity: _quantity,
-      isUpdating: _cartViewModel.isUpdating(_upc),
-      isLoading: _cartViewModel.isLoading,
-      onAdd: () => _changeQuantity(1),
-      onIncrease: () => _changeQuantity(_quantity + 1),
-      onDecrease: () => _changeQuantity(_quantity - 1),
+      isUpdating: _cart.isBusy(_cartProduct),
+      onAdd: () => _run(_cart.increase),
+      onIncrease: () => _run(_cart.increase),
+      onDecrease: () => _run(_cart.decrease),
     );
     final ready = !_viewModel.isLoading && _viewModel.errorMessage == null;
     return Scaffold(
@@ -255,8 +246,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     final completed = await Navigator.of(context).push<bool>(MaterialPageRoute(
       builder: (_) => CartScreen(
         bearerToken: widget.bearerToken,
-        catalogRepository: widget.catalogRepository,
-        cartViewModel: _cartViewModel,
+        cart: _cart,
       ),
     ));
     if (mounted && completed == true) Navigator.of(context).pop();
@@ -386,14 +376,12 @@ class _StickyCartAction extends StatelessWidget {
   const _StickyCartAction({
     required this.quantity,
     required this.isUpdating,
-    required this.isLoading,
     required this.onAdd,
     required this.onIncrease,
     required this.onDecrease,
   });
   final int quantity;
   final bool isUpdating;
-  final bool isLoading;
   final VoidCallback onAdd;
   final VoidCallback onIncrease;
   final VoidCallback onDecrease;
@@ -411,8 +399,14 @@ class _StickyCartAction extends StatelessWidget {
             textStyle:
                 const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
           ),
-          onPressed: isUpdating || isLoading ? null : onAdd,
-          child: const Text('Add +'),
+          onPressed: isUpdating ? null : onAdd,
+          child: isUpdating
+              ? const SizedBox.square(
+                  dimension: 20,
+                  child: CircularProgressIndicator(
+                      strokeWidth: 2, color: AppColors.primary),
+                )
+              : const Text('Add +'),
         ),
       );
     }
@@ -423,50 +417,20 @@ class _StickyCartAction extends StatelessWidget {
         color: AppColors.primary,
         borderRadius: BorderRadius.circular(14),
       ),
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
-        _DetailQuantityButton(
-          icon: Icons.remove,
-          tooltip: 'Decrease quantity',
-          onPressed: isUpdating ? null : onDecrease,
-        ),
-        SizedBox(
-          width: 42,
-          child: Center(
-            child: Text('$quantity',
-                style: const TextStyle(
-                    color: AppColors.onPrimary,
-                    fontWeight: FontWeight.w800,
-                    fontSize: 17)),
-          ),
-        ),
-        _DetailQuantityButton(
-          icon: Icons.add,
-          tooltip: 'Increase quantity',
-          onPressed: isUpdating ? null : onIncrease,
-        ),
-      ]),
+      child: CartQuantityStepper(
+        quantity: quantity,
+        isUpdating: isUpdating,
+        onIncrease: onIncrease,
+        onDecrease: onDecrease,
+        height: 52,
+        buttonWidth: 48,
+        countWidth: 42,
+        iconSize: 24,
+        fontSize: 17,
+        radius: 14,
+      ),
     );
   }
-}
-
-class _DetailQuantityButton extends StatelessWidget {
-  const _DetailQuantityButton({
-    required this.icon,
-    required this.tooltip,
-    required this.onPressed,
-  });
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback? onPressed;
-
-  @override
-  Widget build(BuildContext context) => IconButton(
-        tooltip: tooltip,
-        onPressed: onPressed,
-        color: AppColors.onPrimary,
-        disabledColor: AppColors.onPrimary,
-        icon: Icon(icon),
-      );
 }
 
 // ------------------------------------------------------------------ page

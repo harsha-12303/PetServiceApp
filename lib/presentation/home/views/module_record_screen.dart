@@ -5,6 +5,7 @@ import '../../../core/errors/app_exception.dart';
 import '../../../domain/repositories/admin_module_repository.dart';
 import '../../shared/widgets/blueprint_dropdown.dart';
 import 'module_record_group.dart';
+import 'record_form_layout.dart';
 
 class ModuleRecordScreen extends StatefulWidget {
   const ModuleRecordScreen({
@@ -47,6 +48,14 @@ class _ModuleRecordScreenState extends State<ModuleRecordScreen> {
             .where((field) => field.initialValue?.isNotEmpty == true)
             .map((field) => MapEntry(field.input.field, field.initialValue!)),
       );
+  }
+
+  void _reset(ModuleRecordForm form) {
+    setState(() {
+      _restoreDefaults(form);
+      _resetGeneration++;
+      _error = null;
+    });
   }
 
   void _changeValue(ModuleRecordForm form, String field, String? value) {
@@ -101,62 +110,112 @@ class _ModuleRecordScreenState extends State<ModuleRecordScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => PopScope(
-        canPop: !_saving,
-        child: Scaffold(
-          backgroundColor: AppColors.primarySoft,
-          appBar: AppBar(
-            backgroundColor: AppColors.primary,
-            foregroundColor: AppColors.onPrimary,
-            surfaceTintColor: AppColors.primary,
-            toolbarHeight: 74,
-            title: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(widget.title,
-                    style: const TextStyle(
-                        fontSize: 23, fontWeight: FontWeight.w800)),
-                Text(widget.sectionName,
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: AppColors.primaryTint,
-                    )),
-              ],
-            ),
-          ),
-          body: FutureBuilder<ModuleRecordForm>(
-            future: _form,
-            builder: (context, snapshot) {
-              if (snapshot.connectionState != ConnectionState.done) {
-                return const Center(child: CircularProgressIndicator());
-              }
-              if (snapshot.hasError) {
-                final error = snapshot.error;
-                return Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(mainAxisSize: MainAxisSize.min, children: [
-                      Text(error is AppException
-                          ? error.message
-                          : 'Could not load the record form.'),
-                      TextButton(
-                        onPressed: () {
-                          final form = _loadForm();
-                          setState(() {
-                            _form = form;
-                          });
-                        },
-                        child: const Text('Retry'),
-                      ),
-                    ]),
-                  ),
-                );
-              }
-              return _buildForm(context, snapshot.requireData);
-            },
+  Widget build(BuildContext context) {
+    final metrics = FormMetrics.of(context);
+    return PopScope(
+      canPop: !_saving,
+      child: Scaffold(
+        backgroundColor: AppColors.primarySoft,
+        appBar: AppBar(
+          backgroundColor: AppColors.primary,
+          foregroundColor: AppColors.onPrimary,
+          surfaceTintColor: AppColors.primary,
+          toolbarHeight: metrics.appBarHeight,
+          titleSpacing: metrics.isPhone ? 4 : 8,
+          title: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                widget.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: metrics.appBarTitleSize,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                widget.sectionName,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: metrics.isPhone ? 12 : 13.5,
+                  color: AppColors.primaryTint,
+                ),
+              ),
+            ],
           ),
         ),
-      );
+        // In the bottom bar slot, Save stays in reach, snack bars appear
+        // above it, and the keyboard covers it while typing.
+        bottomNavigationBar: FutureBuilder<ModuleRecordForm>(
+          future: _form,
+          builder: (context, snapshot) =>
+              snapshot.connectionState == ConnectionState.done &&
+                      snapshot.hasData
+                  ? LayoutBuilder(
+                      builder: (context, constraints) => _actionBar(
+                          context, snapshot.requireData, constraints.maxWidth),
+                    )
+                  : const SizedBox.shrink(),
+        ),
+        body: FutureBuilder<ModuleRecordForm>(
+          future: _form,
+          builder: (context, snapshot) {
+            if (snapshot.connectionState != ConnectionState.done) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            if (snapshot.hasError) {
+              final error = snapshot.error;
+              return Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    const Icon(Icons.error_outline,
+                        size: 40, color: AppColors.primary),
+                    const SizedBox(height: 12),
+                    Text(
+                      error is AppException
+                          ? error.message
+                          : 'Could not load the record form.',
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 12),
+                    FilledButton.icon(
+                      onPressed: () {
+                        final form = _loadForm();
+                        setState(() {
+                          _form = form;
+                        });
+                      },
+                      icon: const Icon(Icons.refresh),
+                      label: const Text('Retry'),
+                    ),
+                  ]),
+                ),
+              );
+            }
+            return _buildForm(context, snapshot.requireData);
+          },
+        ),
+      ),
+    );
+  }
+
+  /// Landscape tablets and desktops put Organize beside the main fields.
+  bool _sideBySide(ModuleRecordForm form, double width) {
+    if (width < 900) return false;
+    final visible = form.fields.where((field) => field.input.isVisible(_draft));
+    return visible.any((field) => field.isRadio) &&
+        visible.any((field) => !field.isRadio);
+  }
+
+  /// The width the form content and its action bar are both capped at.
+  double _contentWidth(ModuleRecordForm form, double width) =>
+      _sideBySide(form, width)
+          ? FormMetrics.desktop.maxContentWidth
+          : FormMetrics.forWidth(width).maxContentWidth;
 
   Widget _buildForm(BuildContext context, ModuleRecordForm form) {
     final visible = form.fields.where((field) => field.input.isVisible(_draft));
@@ -165,172 +224,280 @@ class _ModuleRecordScreenState extends State<ModuleRecordScreen> {
     return Form(
       key: _formKey,
       child: LayoutBuilder(builder: (context, constraints) {
-        final columns = constraints.maxWidth >= 900 &&
-            general.isNotEmpty &&
-            organize.isNotEmpty;
-        final gutter = constraints.maxWidth > 1280
-            ? (constraints.maxWidth - 1240) / 2
-            : (columns ? 24.0 : 16.0);
-        return SingleChildScrollView(
-          padding: EdgeInsets.fromLTRB(gutter, columns ? 28 : 16, gutter, 24),
-          child:
-              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            if (form.details.isNotEmpty) ...[
-              _panel(
-                context,
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(form.detailsTitle,
-                      style: Theme.of(context).textTheme.titleLarge),
-                  const SizedBox(height: 10),
-                  ModuleRecordDetails(details: form.details),
-                ]),
-              ),
-              const SizedBox(height: 16),
-            ],
-            if (columns)
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                      flex: 3,
-                      child: _section(context, form, 'General Information',
-                          general, Icons.description_outlined)),
-                  const SizedBox(width: 20),
-                  Expanded(
-                      flex: 2,
-                      child: _section(context, form, 'Organize', organize,
-                          Icons.category_outlined)),
-                ],
-              )
-            else ...[
-              if (general.isNotEmpty)
-                _section(context, form, 'General Information', general,
-                    Icons.description_outlined),
-              if (general.isNotEmpty && organize.isNotEmpty)
-                const SizedBox(height: 16),
-              if (organize.isNotEmpty)
-                _section(context, form, 'Organize', organize,
-                    Icons.category_outlined),
-            ],
-            for (final group in form.groups)
-              if (group.input.isVisible(_draft)) ...[
-                const SizedBox(height: 16),
-                _panel(
-                  context,
-                  ModuleRecordGroup(
-                    key: ValueKey((group, _resetGeneration)),
-                    group: group,
-                    enabled: !_saving && !form.readOnly,
-                    canUpload: form.multipart,
-                    onSaved: (rows) => _values[group.input.field] = rows,
+        final m = FormMetrics.forWidth(constraints.maxWidth);
+        final sideBySide = _sideBySide(form, constraints.maxWidth);
+        final maxWidth = _contentWidth(form, constraints.maxWidth);
+        return Column(
+          children: [
+            Expanded(
+              child: SingleChildScrollView(
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                padding: EdgeInsets.fromLTRB(
+                    m.gutter, m.isPhone ? 12 : 24, m.gutter, m.gutter),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: maxWidth),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (form.details.isNotEmpty) ...[
+                          _panel(
+                            m,
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                FormSectionHeader(
+                                  title: form.detailsTitle,
+                                  icon: Icons.info_outline,
+                                  metrics: m,
+                                ),
+                                SizedBox(height: m.isPhone ? 12 : 16),
+                                ModuleRecordDetails(
+                                  details: form.details,
+                                  maxColumns: m.detailColumns,
+                                ),
+                              ],
+                            ),
+                          ),
+                          SizedBox(height: m.panelGap),
+                        ],
+                        if (sideBySide)
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                  flex: 3,
+                                  child: _section(
+                                      m,
+                                      form,
+                                      'General Information',
+                                      general,
+                                      Icons.description_outlined)),
+                              SizedBox(width: m.panelGap),
+                              Expanded(
+                                  flex: 2,
+                                  child: _section(m, form, 'Organize', organize,
+                                      Icons.category_outlined)),
+                            ],
+                          )
+                        else ...[
+                          if (general.isNotEmpty)
+                            _section(m, form, 'General Information', general,
+                                Icons.description_outlined),
+                          if (general.isNotEmpty && organize.isNotEmpty)
+                            SizedBox(height: m.panelGap),
+                          if (organize.isNotEmpty)
+                            _section(m, form, 'Organize', organize,
+                                Icons.category_outlined),
+                        ],
+                        for (final group in form.groups)
+                          if (group.input.isVisible(_draft)) ...[
+                            SizedBox(height: m.panelGap),
+                            _panel(
+                              m,
+                              ModuleRecordGroup(
+                                key: ValueKey((group, _resetGeneration)),
+                                group: group,
+                                metrics: m,
+                                enabled: !_saving && !form.readOnly,
+                                canUpload: form.multipart,
+                                onSaved: (rows) =>
+                                    _values[group.input.field] = rows,
+                              ),
+                            ),
+                          ],
+                      ],
+                    ),
                   ),
                 ),
-              ],
-            const SizedBox(height: 16),
-            _panel(
-              context,
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (form.createApi == null && !form.readOnly)
-                    const Text(
-                        'This form has no usable Save endpoint in its blueprint.'),
-                  if (_error != null)
-                    Text(_error!,
-                        style: TextStyle(
-                          color: Theme.of(context).colorScheme.error,
-                        )),
-                  Row(
-                    children: [
-                      if (form.showResetButton && !form.readOnly)
-                        TextButton(
-                          onPressed: _saving
-                              ? null
-                              : () {
-                                  setState(() {
-                                    _restoreDefaults(form);
-                                    _resetGeneration++;
-                                    _error = null;
-                                  });
-                                },
-                          child: const Text('Reset'),
-                        ),
-                      const Spacer(),
-                      OutlinedButton(
-                        onPressed:
-                            _saving ? null : () => Navigator.of(context).pop(),
-                        child: const Text('Back'),
-                      ),
-                      if (!form.readOnly) ...[
-                        const SizedBox(width: 12),
-                        FilledButton(
-                          onPressed: _saving || form.createApi == null
-                              ? null
-                              : () => _save(form),
-                          child: Text(_saving ? 'Saving…' : 'Save'),
-                        ),
-                      ],
-                    ],
-                  ),
-                ],
               ),
             ),
-          ]),
+          ],
         );
       }),
     );
   }
 
-  Widget _section(BuildContext context, ModuleRecordForm form, String title,
+  /// Save / Back stay pinned to the bottom so they are always in reach.
+  Widget _actionBar(BuildContext context, ModuleRecordForm form, double width) {
+    final m = FormMetrics.forWidth(width);
+    final message = _error ??
+        (form.createApi == null && !form.readOnly
+            ? 'This form has no usable Save endpoint in its blueprint.'
+            : null);
+    final canReset = form.showResetButton && !form.readOnly;
+    final back = OutlinedButton(
+      style: OutlinedButton.styleFrom(
+        minimumSize: Size(m.isPhone ? 0 : 128, m.buttonHeight),
+        textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+      ),
+      onPressed: _saving ? null : () => Navigator.of(context).pop(),
+      child: Text(form.readOnly ? 'Close' : 'Back'),
+    );
+    final save = FilledButton.icon(
+      style: FilledButton.styleFrom(
+        minimumSize: Size(m.isPhone ? 0 : 168, m.buttonHeight),
+        textStyle: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+      ),
+      onPressed: _saving || form.createApi == null ? null : () => _save(form),
+      icon: _saving
+          ? const SizedBox.square(
+              dimension: 18,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : const Icon(Icons.check_rounded),
+      label: Text(_saving ? 'Saving…' : 'Save'),
+    );
+    final reset = m.isPhone
+        ? IconButton.outlined(
+            tooltip: 'Reset',
+            style: IconButton.styleFrom(
+              minimumSize: Size.square(m.buttonHeight),
+              side: const BorderSide(color: AppColors.border),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12)),
+            ),
+            onPressed: _saving ? null : () => _reset(form),
+            icon: const Icon(Icons.restart_alt),
+          )
+        : TextButton.icon(
+            onPressed: _saving ? null : () => _reset(form),
+            icon: const Icon(Icons.restart_alt),
+            label: const Text('Reset'),
+          );
+
+    final Widget buttons;
+    if (m.isPhone) {
+      buttons = Row(children: [
+        if (canReset) ...[reset, const SizedBox(width: 10)],
+        Expanded(flex: 2, child: back),
+        if (!form.readOnly) ...[
+          const SizedBox(width: 10),
+          Expanded(flex: 3, child: save),
+        ],
+      ]);
+    } else {
+      buttons = Row(children: [
+        if (canReset) reset,
+        const Spacer(),
+        back,
+        if (!form.readOnly) ...[const SizedBox(width: 12), save],
+      ]);
+    }
+
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.background,
+        border: const Border(top: BorderSide(color: AppColors.border)),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.primary.withValues(alpha: 0.08),
+            blurRadius: 12,
+            offset: const Offset(0, -3),
+          ),
+        ],
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+              horizontal: m.gutter, vertical: m.isPhone ? 10 : 14),
+          child: Center(
+            heightFactor: 1,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: _contentWidth(form, width)),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (message != null) ...[
+                    _messageBanner(message),
+                    const SizedBox(height: 10),
+                  ],
+                  buttons,
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _messageBanner(String message) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFDECEC),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: const Color(0xFFF2B8B5)),
+        ),
+        child: Row(children: [
+          const Icon(Icons.error_outline, size: 20, color: Color(0xFFB3261E)),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              message,
+              style: const TextStyle(
+                color: Color(0xFF8C1D18),
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ]),
+      );
+
+  String _summary(List<ModuleFormField> fields) {
+    final required = fields.where((field) => field.isRequired).length;
+    final count = '${fields.length} field${fields.length == 1 ? '' : 's'}';
+    return required == 0 ? count : '$count · $required required';
+  }
+
+  Widget _section(FormMetrics m, ModuleRecordForm form, String title,
           List<ModuleFormField> fields, IconData icon) =>
       _panel(
-        context,
+        m,
         Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              children: [
-                ...[
-                  Container(
-                    width: 42,
-                    height: 42,
-                    decoration: BoxDecoration(
-                      color: AppColors.primaryTint,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Icon(icon, color: AppColors.primary, size: 21),
+            FormSectionHeader(
+              title: title,
+              icon: icon,
+              metrics: m,
+              subtitle: form.readOnly ? null : _summary(fields),
+            ),
+            Padding(
+              padding: EdgeInsets.symmetric(vertical: m.isPhone ? 14 : 18),
+              child: const Divider(height: 1, color: AppColors.border),
+            ),
+            FormFieldGrid(
+              maxColumns: m.fieldColumns,
+              minColumnWidth: m.minColumnWidth,
+              rowGap: m.fieldGap,
+              columnGap: m.columnGap,
+              items: [
+                for (final field in fields)
+                  FormGridItem(
+                    _buildField(m, form, field),
+                    key: ValueKey((field, _resetGeneration)),
+                    fullWidth:
+                        field.isRadio || field.input.field == 'productDetails',
                   ),
-                  const SizedBox(width: 12),
-                ],
-                Expanded(
-                    child: Text(title,
-                        style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                              fontWeight: FontWeight.w800,
-                              color: Theme.of(context).colorScheme.primary,
-                            ))),
               ],
             ),
-            const SizedBox(height: 12),
-            const Divider(height: 1, color: AppColors.border),
-            for (final field in fields)
-              Padding(
-                key: ValueKey((field, _resetGeneration)),
-                padding: const EdgeInsets.only(top: 18),
-                child: _buildField(form, field),
-              ),
           ],
         ),
       );
 
-  Widget _panel(BuildContext context, Widget child) => Container(
-        padding: EdgeInsets.all(20),
+  Widget _panel(FormMetrics m, Widget child) => Container(
+        padding: EdgeInsets.all(m.panelPadding),
         decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surface,
-          borderRadius: BorderRadius.circular(20),
+          color: AppColors.surface,
+          borderRadius: BorderRadius.circular(m.panelRadius),
           border: Border.all(color: AppColors.border),
           boxShadow: [
             BoxShadow(
-              color: AppColors.primary.withValues(alpha: 0.09),
+              color: AppColors.primary.withValues(alpha: 0.07),
               blurRadius: 16,
               offset: const Offset(0, 5),
             )
@@ -339,16 +506,12 @@ class _ModuleRecordScreenState extends State<ModuleRecordScreen> {
         child: child,
       );
 
-  Widget _buildField(ModuleRecordForm form, ModuleFormField field) {
+  Widget _buildField(
+      FormMetrics m, ModuleRecordForm form, ModuleFormField field) {
     final input = field.input;
     final enabled = !_saving && !form.readOnly;
-    final decoration = InputDecoration(
-      labelText: field.isRequired ? '${input.label} *' : input.label,
-      hintText: input.placeholder,
-      helperText: field.helperText,
-      helperMaxLines: 4,
-      floatingLabelBehavior: FloatingLabelBehavior.always,
-    );
+    final decoration =
+        m.decoration(hint: input.placeholder, helper: field.helperText);
     String? validate(String? value) {
       final text = value?.trim() ?? '';
       final size = text.length;
@@ -385,81 +548,130 @@ class _ModuleRecordScreenState extends State<ModuleRecordScreen> {
       if (text.isNotEmpty) _values[input.field] = text;
     }
 
+    Widget shell(Widget child) => FormFieldShell(
+          label: input.label,
+          isRequired: field.isRequired,
+          metrics: m,
+          child: child,
+        );
+
     final options = input.options;
     if (input.loadOptions != null) {
-      return BlueprintDropdown(
+      return shell(BlueprintDropdown(
         key: ValueKey((input.optionsKey(_draft), _resetGeneration)),
         field: input,
         values: _draft,
         decoration: decoration,
+        style: m.inputStyle,
         emptyLabel: 'Select',
         enabled: enabled,
         onChanged: (value) => _changeValue(form, input.field, value),
         validator: validate,
         onSaved: save,
-      );
+      ));
     }
     if (field.isRadio && options != null) {
-      return FormField<String>(
+      return shell(FormField<String>(
         initialValue: _draft[input.field],
         validator: validate,
         onSaved: save,
-        builder: (state) => InputDecorator(
-          decoration: decoration.copyWith(errorText: state.errorText),
-          child: Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            children: [
-              for (final option in options.entries)
-                ChoiceChip(
-                  label: Text(option.value),
-                  selected: state.value == option.key,
-                  showCheckmark: false,
-                  labelStyle: TextStyle(
-                    color: state.value == option.key
-                        ? AppColors.onPrimary
-                        : AppColors.text,
-                    fontWeight: FontWeight.w700,
+        builder: (state) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: m.isPhone ? 8 : 10,
+              runSpacing: m.isPhone ? 8 : 10,
+              children: [
+                for (final option in options.entries)
+                  ChoiceChip(
+                    label: Text(option.value),
+                    selected: state.value == option.key,
+                    showCheckmark: false,
+                    padding: EdgeInsets.symmetric(
+                        horizontal: m.isPhone ? 8 : 12,
+                        vertical: m.isPhone ? 6 : 8),
+                    side: BorderSide(
+                      color: state.value == option.key
+                          ? AppColors.primary
+                          : AppColors.border,
+                    ),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10)),
+                    labelStyle: TextStyle(
+                      fontSize: m.isPhone ? 13.5 : 14.5,
+                      color: state.value == option.key
+                          ? AppColors.onPrimary
+                          : AppColors.text,
+                      fontWeight: FontWeight.w700,
+                    ),
+                    onSelected: !enabled
+                        ? null
+                        : (_) {
+                            state.didChange(option.key);
+                            _changeValue(form, input.field, option.key);
+                          },
                   ),
-                  onSelected: !enabled
-                      ? null
-                      : (_) {
-                          state.didChange(option.key);
-                          _changeValue(form, input.field, option.key);
-                        },
-                ),
-            ],
-          ),
+              ],
+            ),
+            if (state.errorText case final error?)
+              Padding(
+                padding: const EdgeInsets.only(top: 8, left: 2),
+                child: Text(error,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Theme.of(context).colorScheme.error,
+                      fontWeight: FontWeight.w600,
+                    )),
+              )
+            else if (field.helperText case final helper?)
+              Padding(
+                padding: const EdgeInsets.only(top: 8, left: 2),
+                child: Text(helper,
+                    style: const TextStyle(
+                        fontSize: 12, color: AppColors.primary)),
+              ),
+          ],
         ),
-      );
+      ));
     }
     if (options == null) {
-      return TextFormField(
+      final multiline = input.field == 'productDetails';
+      return shell(TextFormField(
         initialValue: _draft[input.field],
         enabled: enabled,
+        style: m.inputStyle,
         keyboardType: field.isPercentage
             ? const TextInputType.numberWithOptions(decimal: true)
-            : null,
-        maxLines: input.field == 'productDetails' ? 5 : 1,
+            : multiline
+                ? TextInputType.multiline
+                : null,
+        textInputAction:
+            multiline ? TextInputAction.newline : TextInputAction.next,
+        minLines: multiline ? (m.isPhone ? 3 : 4) : 1,
+        maxLines: multiline ? 8 : 1,
         decoration: decoration,
         validator: validate,
         onSaved: save,
         onChanged: (value) => _changeValue(form, input.field, value),
-      );
+      ));
     }
-    return DropdownButtonFormField<String>(
+    return shell(DropdownButtonFormField<String>(
       isExpanded: true,
       initialValue: _draft[input.field] ?? '',
       decoration: decoration,
+      style: m.inputStyle,
+      borderRadius: BorderRadius.circular(12),
       items: [
         const DropdownMenuItem(value: '', child: Text('Select')),
         for (final option in options.entries)
-          DropdownMenuItem(value: option.key, child: Text(option.value)),
+          DropdownMenuItem(
+              value: option.key,
+              child: Text(option.value, overflow: TextOverflow.ellipsis)),
       ],
       onChanged:
           enabled ? (value) => _changeValue(form, input.field, value) : null,
       validator: validate,
       onSaved: save,
-    );
+    ));
   }
 }

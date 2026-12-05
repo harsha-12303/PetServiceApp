@@ -1,11 +1,11 @@
 {
-    "name": "petcare_services",
-    "short_name": "petcare_services",
+    "name": "PetCited",
+    "short_name": "PetCited",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#002BE3",
     "theme_color": "#002BE3",
-    "description": "A new Flutter project.",
+    "description": "PetCited administrator app.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

@@ -8,10 +8,7 @@ import '../../../core/errors/app_exception.dart';
 import '../../../core/network/api_config.dart';
 import '../../../domain/entities/models.dart';
 import '../../../domain/repositories/admin_module_repository.dart';
-import '../../../domain/repositories/cart_quantity_store.dart';
 import '../../../domain/repositories/catalog_repository.dart';
-import '../../../domain/usecases/add_to_cart_use_case.dart';
-import '../../../domain/usecases/get_cart_items_use_case.dart';
 import '../../orders/viewmodels/cart_view_model.dart';
 import '../../orders/views/cart_screen.dart';
 import '../../orders/views/product_detail_screen.dart';
@@ -39,7 +36,7 @@ class AdminModuleScreen extends StatefulWidget {
     this.loadRecordDetails,
     this.bearerToken,
     this.cartCatalogFor,
-    this.cartQuantityStore,
+    this.cart,
     this.drawer,
   });
 
@@ -78,8 +75,12 @@ class AdminModuleScreen extends StatefulWidget {
   /// Cart support, used when the blueprint has an `addToCart` row action
   /// (its createApi) and/or a header `Cart` action (its dataApi).
   final String? bearerToken;
+
+  /// The module's catalog, for the product page of a cart product.
   final CatalogRepository Function(AdminModuleConfiguration)? cartCatalogFor;
-  final CartQuantityStore? cartQuantityStore;
+
+  /// The session's shared cart.
+  final CartViewModel? cart;
   final Widget? drawer;
 
   @override
@@ -108,7 +109,7 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
   /// Bumped on refresh so the search bar reloads its blueprint too.
   int _refreshCount = 0;
 
-  /// The blueprint's cart, once a configuration with cart actions loads.
+  /// The shared cart, once a configuration with cart actions loads.
   CartViewModel? _cart;
   CatalogRepository? _cartCatalog;
 
@@ -208,66 +209,54 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
   Future<void> _openProductPage(AdminProduct item) async {
     final catalog = _cartCatalog;
     final token = widget.bearerToken;
-    if (catalog == null || token == null) return;
+    if (catalog == null || token == null || _cart == null) return;
     await Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => ProductDetailScreen(
         product: item.product,
         bearerToken: token,
         catalogRepository: catalog,
-        cartViewModel: _cart,
+        cart: _cart!,
       ),
     ));
   }
 
-  /// Builds the cart from the blueprint's cart endpoints the first time a
-  /// configuration with cart actions arrives, and loads it.
+  /// Points the shared cart at this blueprint's cart endpoint the first
+  /// time a configuration with cart actions arrives, and reloads it.
   void _ensureCart(AdminModuleConfiguration? config) {
     final token = widget.bearerToken;
-    final catalogFor = widget.cartCatalogFor;
+    final cart = widget.cart;
     if (_cart != null ||
         config == null ||
         token == null ||
-        catalogFor == null ||
+        cart == null ||
         !_hasCartActions(config)) {
       return;
     }
-    final catalog = catalogFor(config);
-    final cart = CartViewModel(
-      GetCartItemsUseCase(catalog),
-      AddToCartUseCase(catalog),
-      RemoveFromCartUseCase(catalog),
-      quantityStore: widget.cartQuantityStore,
-    )..addListener(_onCartChanged);
-    _cartCatalog = catalog;
+    cart
+      ..useModule(config)
+      ..addListener(_onCartChanged);
+    _cartCatalog = widget.cartCatalogFor?.call(config);
     _cart = cart;
     cart.load(token);
     _onCartChanged();
   }
 
-  Future<void> _changeCartQuantity(Product product, int quantity) async {
-    final cart = _cart;
+  Future<void> _runCart(
+      Future<String?> Function(String token, Product product) request,
+      Product product) async {
     final token = widget.bearerToken;
-    if (cart == null || token == null) return;
-    final error = await cart.changeQuantity(
-      bearerToken: token,
-      item: CartItem(product: product, quantity: cart.quantityFor(product.upc)),
-      quantity: quantity,
-    );
+    if (_cart == null || token == null) return;
+    final error = await request(token, product);
     if (!mounted || error == null) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
   }
 
   Future<void> _openCart() async {
     final cart = _cart;
-    final catalog = _cartCatalog;
     final token = widget.bearerToken;
-    if (cart == null || catalog == null || token == null) return;
+    if (cart == null || token == null) return;
     await Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => CartScreen(
-        bearerToken: token,
-        catalogRepository: catalog,
-        cartViewModel: cart,
-      ),
+      builder: (_) => CartScreen(bearerToken: token, cart: cart),
     ));
   }
 
@@ -739,15 +728,13 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
     AdminRowAction action,
   ) {
     final cart = _cart!;
-    final upc = product.upc;
-    final quantity = cart.quantityFor(upc);
     return ProductCartAction(
       label: action.label,
-      quantity: quantity,
-      isUpdating: cart.isUpdating(upc) || cart.isLoading,
-      onAdd: () => _changeCartQuantity(product, 1),
-      onIncrease: () => _changeCartQuantity(product, quantity + 1),
-      onDecrease: () => _changeCartQuantity(product, quantity - 1),
+      quantity: cart.quantityOf(product),
+      isUpdating: cart.isBusy(product),
+      onAdd: () => _runCart(cart.increase, product),
+      onIncrease: () => _runCart(cart.increase, product),
+      onDecrease: () => _runCart(cart.decrease, product),
     );
   }
 

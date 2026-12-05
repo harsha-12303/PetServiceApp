@@ -6,7 +6,8 @@ import '../../../core/errors/app_exception.dart';
 import '../../../domain/entities/models.dart';
 import '../../../domain/repositories/admin_module_repository.dart';
 import '../../../domain/repositories/catalog_repository.dart';
-import '../../../domain/repositories/cart_quantity_store.dart';
+import '../../../domain/repositories/cart_repository.dart';
+import '../../orders/viewmodels/cart_view_model.dart';
 import '../../orders/views/create_order_screen.dart';
 import '../dashboard/dashboard_blueprint.dart';
 import '../dashboard/dashboard_screen.dart';
@@ -21,14 +22,14 @@ class PetWorkHomeScreen extends StatefulWidget {
       {super.key,
       required this.session,
       required this.catalogRepository,
-      required this.cartQuantityStore,
+      required this.cartRepository,
       this.adminModuleRepository,
       this.onLogout,
       this.loginScreenBuilder});
 
   final AppSession session;
   final CatalogRepository catalogRepository;
-  final CartQuantityStore cartQuantityStore;
+  final CartRepository cartRepository;
   final AdminModuleRepository? adminModuleRepository;
   final Future<void> Function()? onLogout;
   final Widget Function()? loginScreenBuilder;
@@ -48,6 +49,14 @@ class _PetWorkHomeScreenState extends State<PetWorkHomeScreen> {
   int _page = 0;
   Future<AdminModuleConfiguration>? _orderConfiguration;
 
+  /// The one cart of this session, shared by every screen.
+  late final CartViewModel _cart = CartViewModel(
+    widget.cartRepository,
+    onUnauthorized: () {
+      if (mounted) unawaited(_logout());
+    },
+  );
+
   String get _token => widget.session.tokens.bearerToken;
   AdminModuleRepository get _repository => widget.adminModuleRepository!;
   ConfigurableOrderCatalog? get _configurableCatalog =>
@@ -59,9 +68,17 @@ class _PetWorkHomeScreenState extends State<PetWorkHomeScreen> {
   @override
   void initState() {
     super.initState();
+    // Read the cart as soon as the user is signed in.
+    unawaited(_cart.load(_token));
     _menuError = widget.session.menuError;
     // Successful sign-in already fetched the role-specific menu.
     _installMenu(widget.session.menuItems);
+  }
+
+  @override
+  void dispose() {
+    _cart.dispose();
+    super.dispose();
   }
 
   void _installMenu(List<MenuItem> items) {
@@ -125,7 +142,12 @@ class _PetWorkHomeScreenState extends State<PetWorkHomeScreen> {
             widget.adminModuleRepository != null &&
             _configurableCatalog != null
         ? _authorized(() => _repository.loadConfiguration(_token, item,
-            parentCode: parent?.code, includeSearchEndpoint: true))
+            parentCode: parent?.code,
+            includeSearchEndpoint: true)).then((configuration) {
+            // The order screen's cart uses this module's cart endpoint.
+            _cart.useModule(configuration);
+            return configuration;
+          })
         : null;
   }
 
@@ -176,7 +198,7 @@ class _PetWorkHomeScreenState extends State<PetWorkHomeScreen> {
     }
     final isHome = item == null || item.isDashboard || item.children.isNotEmpty;
     return _shell(
-      item != null && item.children.isEmpty ? item.name : 'PetWork',
+      item != null && item.children.isEmpty ? item.name : 'PetCited',
       _drawer(isHome: isHome),
       isHome: isHome,
       body: _menuError != null
@@ -220,7 +242,7 @@ class _PetWorkHomeScreenState extends State<PetWorkHomeScreen> {
           key: key,
           bearerToken: _token,
           catalogRepository: catalog,
-          cartQuantityStore: widget.cartQuantityStore,
+          cart: _cart,
           drawer: drawer,
           loadSearchFilters: widget.adminModuleRepository == null
               ? null
@@ -285,7 +307,7 @@ class _PetWorkHomeScreenState extends State<PetWorkHomeScreen> {
                 rowAction: action)),
         bearerToken: _token,
         cartCatalogFor: _configurableCatalog?.forModule,
-        cartQuantityStore: widget.cartQuantityStore,
+        cart: _cart,
       );
 
   Future<void> _save(ModuleRecordForm form, Map<String, Object?> values) =>

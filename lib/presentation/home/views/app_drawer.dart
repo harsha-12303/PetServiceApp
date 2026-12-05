@@ -44,7 +44,7 @@ class AppDrawer extends StatelessWidget {
           const ListTile(
             contentPadding: EdgeInsets.all(18),
             leading: AppLogo(size: 46),
-            title: Text('PetWork Admin',
+            title: Text('PetCited Admin',
                 style: TextStyle(fontWeight: FontWeight.w800)),
           ),
           const Divider(height: 1),

@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-/// The PetWork logo (dog and cat on navy), with rounded corners.
+/// The PetCited logo (dog and cat on navy), with rounded corners.
 class AppLogo extends StatelessWidget {
   const AppLogo({super.key, this.size = 52});
 
@@ -17,7 +17,7 @@ class AppLogo extends StatelessWidget {
           height: size,
           fit: BoxFit.cover,
           cacheWidth: (size * MediaQuery.devicePixelRatioOf(context)).round(),
-          semanticLabel: 'PetWork logo',
+          semanticLabel: 'PetCited logo',
         ),
       );
 }

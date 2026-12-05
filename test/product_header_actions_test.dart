@@ -9,16 +9,10 @@ import 'package:petcare_services/data/repositories/admin_module_repository_impl.
 import 'package:petcare_services/data/repositories/catalog_repository_impl.dart';
 import 'package:petcare_services/domain/entities/models.dart';
 import 'package:petcare_services/domain/repositories/admin_module_repository.dart';
-import 'package:petcare_services/domain/repositories/cart_quantity_store.dart';
 import 'package:petcare_services/presentation/home/views/admin_module_screen.dart';
+import 'package:petcare_services/presentation/orders/viewmodels/cart_view_model.dart';
 
-class _NoCartQuantities implements CartQuantityStore {
-  @override
-  Future<Map<String, int>> loadQuantities() async => const {};
-
-  @override
-  Future<void> saveQuantity(String upc, int quantity) async {}
-}
+import 'support/fake_cart_repository.dart';
 
 Future<void> _pumpProducts(WidgetTester tester,
     {required List<SearchFilterField> searchFields}) async {
@@ -74,7 +68,7 @@ Future<void> _pumpProducts(WidgetTester tester,
       cartCatalogFor:
           CatalogRepositoryImpl(CatalogRemoteDataSource(client: client))
               .forModule,
-      cartQuantityStore: _NoCartQuantities(),
+      cart: CartViewModel(FakeCartRepository()),
     ),
   ));
   await tester.pumpAndSettle();
