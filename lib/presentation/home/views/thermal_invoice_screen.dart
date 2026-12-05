@@ -24,6 +24,7 @@ class ThermalInvoiceScreen extends StatefulWidget {
 
 class _ThermalInvoiceScreenState extends State<ThermalInvoiceScreen> {
   final _receiptKey = GlobalKey();
+  ReceiptPaper? _paper;
   bool _printing = false;
 
   @override
@@ -71,10 +72,12 @@ class _ThermalInvoiceScreenState extends State<ThermalInvoiceScreen> {
         await printer.savePrinter(selection);
       }
       if (!mounted) return;
+      final paper = selection.paper;
+      setState(() => _paper = paper);
       await precacheImage(_Receipt.logo, context);
       await WidgetsBinding.instance.endOfFrame;
       if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
-      final receipt = await _capture(selection.paper);
+      final receipt = await _capture(paper);
       if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
       await printer.send(selection, receipt);
       _notice('Bill sent to ${selection.device.name}.');
@@ -148,12 +151,18 @@ class _ThermalInvoiceScreenState extends State<ThermalInvoiceScreen> {
               child: SingleChildScrollView(
                 padding: const EdgeInsets.only(bottom: 16),
                 child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 382),
-                    child: RepaintBoundary(
-                      key: _receiptKey,
-                      child: MediaQuery.withNoTextScaling(
-                        child: _Receipt(order: widget.order),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: SizedBox(
+                      width: _paper?.layoutWidth ?? 382,
+                      child: RepaintBoundary(
+                        key: _receiptKey,
+                        child: MediaQuery.withNoTextScaling(
+                          child: _Receipt(
+                            order: widget.order,
+                            printingWidth: _paper != null,
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -256,12 +265,13 @@ class _PrinterPickerState extends State<_PrinterPicker> {
 }
 
 class _Receipt extends StatelessWidget {
-  const _Receipt({required this.order});
+  const _Receipt({required this.order, required this.printingWidth});
 
   static const logo = AssetImage('assets/images/logo_silhouette.png');
   static final _whole = NumberFormat.decimalPattern('en_IN');
   static final _fractional = NumberFormat('#,##,##0.00', 'en_IN');
   final Map<String, dynamic> order;
+  final bool printingWidth;
 
   static num? _number(Object? value) {
     final number =
@@ -343,7 +353,9 @@ class _Receipt extends StatelessWidget {
     return ColoredBox(
       color: Colors.white,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 18),
+        padding: printingWidth
+            ? const EdgeInsets.symmetric(horizontal: 8, vertical: 4)
+            : const EdgeInsets.fromLTRB(16, 16, 16, 18),
         child: DefaultTextStyle(
           style: const TextStyle(
               color: Colors.black,
