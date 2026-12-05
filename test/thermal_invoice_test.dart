@@ -9,7 +9,7 @@ import 'package:petcare_services/presentation/home/views/thermal_invoice_screen.
 import 'package:petcare_services/presentation/home/views/thermal_printer.dart';
 
 void main() {
-  test('raster data packs black dots high-bit first and feeds paper once', () {
+  test('raster data packs black dots high-bit first without extra feed', () {
     final pixels = Uint8List.fromList([
       0, 0, 0, 255, // black
       255, 255, 255, 255, // white
@@ -28,11 +28,47 @@ void main() {
       1,
       0,
       0x90,
-      0x1b,
-      0x64,
-      3,
     ]);
   });
+
+  for (final paper in ReceiptPaper.values) {
+    test('${paper.label} raster trims only outer blank rows', () {
+      final width = paper.dots;
+      const height = 68;
+      final rgba = Uint8List(width * height * 4)..fillRange(0, width * 4, 255);
+      // First mark is near the top. The last mark crosses a stripe boundary
+      // and sits at the far right edge of the paper.
+      rgba[2 * width * 4 + 3] = 255;
+      rgba[(66 * width + width - 1) * 4 + 3] = 255;
+      final rowBytes = width ~/ 8;
+      final raster =
+          encodeThermalReceipt((rgba: rgba, width: width, height: height));
+      expect(raster, [
+        0x1b,
+        0x40,
+        0x1d,
+        0x76,
+        0x30,
+        0,
+        rowBytes,
+        0,
+        64,
+        0,
+        0x80,
+        ...List.filled(rowBytes * 64 - 1, 0),
+        0x1d,
+        0x76,
+        0x30,
+        0,
+        rowBytes,
+        0,
+        1,
+        0,
+        ...List.filled(rowBytes - 1, 0),
+        0x01,
+      ]);
+    });
+  }
 
   testWidgets(
       'receipt displays the order amounts and paid method in the invoice layout',

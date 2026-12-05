@@ -6,12 +6,13 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 enum ReceiptPaper {
-  mm58('58 mm', 384),
-  mm80('80 mm', 576);
+  mm58('58 mm', 384, 320),
+  mm80('80 mm', 576, 384);
 
-  const ReceiptPaper(this.label, this.dots);
+  const ReceiptPaper(this.label, this.dots, this.layoutWidth);
   final String label;
   final int dots;
+  final double layoutWidth;
 }
 
 typedef PairedPrinter = ({String address, String name});
@@ -95,26 +96,36 @@ Uint8List encodeThermalReceipt(ReceiptPixels pixels) {
     throw ArgumentError('Invalid receipt image dimensions.');
   }
   final rowBytes = (width + 7) ~/ 8;
-  const rowsPerStripe = 64;
-  final raster = BytesBuilder(copy: false)..add(const [0x1b, 0x40]);
-  for (var top = 0; top < height; top += rowsPerStripe) {
-    final rows = (height - top).clamp(0, rowsPerStripe);
-    raster.add([0x1d, 0x76, 0x30, 0, rowBytes & 255, rowBytes >> 8, rows, 0]);
-    final stripe = Uint8List(rowBytes * rows);
-    var pixel = top * width * 4;
-    for (var y = 0; y < rows; y++) {
-      for (var x = 0; x < width; x++, pixel += 4) {
-        final luma = rgba[pixel] * 299 +
-            rgba[pixel + 1] * 587 +
-            rgba[pixel + 2] * 114 +
-            (255 - rgba[pixel + 3]) * 1000;
-        if (luma < 165000) {
-          stripe[y * rowBytes + (x >> 3)] |= 0x80 >> (x & 7);
-        }
+  final packed = Uint8List(rowBytes * height);
+  var firstInkRow = height;
+  var lastInkRow = -1;
+  var pixel = 0;
+  for (var y = 0; y < height; y++) {
+    var hasInk = false;
+    for (var x = 0; x < width; x++, pixel += 4) {
+      final luma = rgba[pixel] * 299 +
+          rgba[pixel + 1] * 587 +
+          rgba[pixel + 2] * 114 +
+          (255 - rgba[pixel + 3]) * 1000;
+      if (luma < 165000) {
+        packed[y * rowBytes + (x >> 3)] |= 0x80 >> (x & 7);
+        hasInk = true;
       }
     }
-    raster.add(stripe);
+    if (hasInk) {
+      if (firstInkRow == height) firstInkRow = y;
+      lastInkRow = y;
+    }
   }
-  raster.add(const [0x1b, 0x64, 3]);
+  if (lastInkRow < 0) throw ArgumentError('The receipt image is blank.');
+
+  const rowsPerStripe = 64;
+  final raster = BytesBuilder(copy: false)..add(const [0x1b, 0x40]);
+  for (var top = firstInkRow; top <= lastInkRow; top += rowsPerStripe) {
+    final rows = (lastInkRow - top + 1).clamp(0, rowsPerStripe);
+    raster.add([0x1d, 0x76, 0x30, 0, rowBytes & 255, rowBytes >> 8, rows, 0]);
+    raster.add(
+        Uint8List.sublistView(packed, top * rowBytes, (top + rows) * rowBytes));
+  }
   return raster.takeBytes();
 }
