@@ -416,52 +416,71 @@ class _BlueprintSearchBarState extends State<BlueprintSearchBar> {
     List<SearchFilterField> quick, {
     SearchFilterField? recordField,
   }) {
-    final ordered = [
-      // Keep the primary record search first. The remaining controls put
-      // dropdowns first (side by side on phones), then text searches.
-      if (recordField != null) recordField,
-      ...quick.where((f) => f != recordField && !f.isText),
-      ...quick.where((f) => f != recordField && f.isText),
-    ];
+    final searches = quick.where((field) => field.isText).toList();
+    final dropdowns = quick.where((field) => !field.isText).toList();
+    final pairSearches = searches.length >= 2;
+    final pairDropdowns = dropdowns.length >= 2;
     return LayoutBuilder(builder: (context, constraints) {
       const spacing = 12.0;
       final width = constraints.maxWidth;
-      // This width already excludes the Filters button. A typical phone
-      // therefore has less than 300 dp left for the inline controls.
-      final dropdowns = ordered.where((field) => !field.isText).length;
-      final pairDropdowns = width >= 200 && width < 420 && dropdowns >= 2;
-      // Search blueprints often put two secondary text searches (such as a
-      // code and a name) next to the universal search. Keep those controls
-      // in two columns on tablets and wider screens, not one per row.
       final columns = width >= 420
-          ? ordered.length.clamp(
+          ? quick.length.clamp(
               1,
               width >= 1000
                   ? 4
                   : width >= 680
                       ? 3
                       : 2)
-          : pairDropdowns || (dropdowns > 0 && width >= 300)
+          : pairSearches ||
+                  pairDropdowns ||
+                  (dropdowns.isNotEmpty && width >= 300)
               ? 2
               : 1;
       final columnWidth = (width - (columns - 1) * spacing) / columns;
+      Widget control(SearchFilterField field, double controlWidth) => SizedBox(
+            key: ValueKey(field.field),
+            width: controlWidth,
+            child: _control(
+              fields,
+              field,
+              compact: controlWidth < 145,
+              useFieldHint: pairSearches,
+              autofocus: widget.autofocus && field == searches.firstOrNull,
+              focusNode: field == recordField ? widget.recordSearchFocus : null,
+            ),
+          );
+
+      // Wrap each pair as a unit so mixed searches and dropdowns stay paired.
+      List<Widget> pairedControls(List<SearchFilterField> group,
+              {required double singleWidth}) =>
+          [
+            for (var i = 0; i + 1 < group.length; i += 2)
+              Row(
+                key: ValueKey((group[i].field, group[i + 1].field)),
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  control(group[i], columnWidth),
+                  const SizedBox(width: spacing),
+                  control(group[i + 1], columnWidth),
+                ],
+              ),
+            if (group.length.isOdd)
+              control(
+                  group.last, group.length == 1 ? singleWidth : columnWidth),
+          ];
+
+      final searchControls = pairedControls(searches,
+          singleWidth: pairDropdowns && columns == 2 ? width : columnWidth);
+      final filterControls = pairedControls(dropdowns,
+          singleWidth: pairSearches && width < 420 ? width : columnWidth);
       return Wrap(
         spacing: spacing,
         runSpacing: spacing,
         children: [
-          for (final field in ordered)
-            SizedBox(
-              key: ValueKey(field.field),
-              width: pairDropdowns && field.isText ? width : columnWidth,
-              child: _control(fields, field,
-                  compactDropdown: columnWidth < 145,
-                  autofocus: widget.autofocus &&
-                      field ==
-                          ordered.firstWhere((f) => f.isText,
-                              orElse: () => field),
-                  focusNode:
-                      field == recordField ? widget.recordSearchFocus : null),
-            ),
+          if (recordField != null) ...searchControls,
+          ...filterControls,
+          if (recordField == null) ...searchControls,
         ],
       );
     });
@@ -470,12 +489,14 @@ class _BlueprintSearchBarState extends State<BlueprintSearchBar> {
   Widget _control(List<SearchFilterField> fields, SearchFilterField field,
       {bool autofocus = false,
       FocusNode? focusNode,
-      bool compactDropdown = false}) {
+      bool compact = false,
+      bool useFieldHint = false}) {
     if (field.kind == SearchFieldKind.date && field.isText) {
       return SearchDateField(
         key: ValueKey('search-${field.field}'),
         field: field,
         value: _values[field.field],
+        compact: compact,
         onChanged: (value) => _set(fields, field.field, value),
       );
     }
@@ -497,9 +518,9 @@ class _BlueprintSearchBarState extends State<BlueprintSearchBar> {
           hint: field.placeholder?.trim().isNotEmpty == true
               ? field.placeholder
               : field.isPlainText
-                  ? widget.searchHint
+                  ? (useFieldHint ? field.label : widget.searchHint)
                   : null,
-          icon: searchFieldIcon(field),
+          icon: compact ? null : searchFieldIcon(field),
           suffix: controller.text.isEmpty
               ? null
               : IconButton(
@@ -518,7 +539,7 @@ class _BlueprintSearchBarState extends State<BlueprintSearchBar> {
     }
     final decoration = searchFieldDecoration(
       label: field.label,
-      icon: compactDropdown ? null : Icons.filter_list_rounded,
+      icon: compact ? null : Icons.filter_list_rounded,
     );
     if (field.loadOptions != null) {
       return BlueprintDropdown(

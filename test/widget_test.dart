@@ -73,7 +73,7 @@ void main() {
     final pet = find.byKey(const ValueKey('petType'));
     final upc = find.byKey(const ValueKey('upc'));
 
-    for (final width in [360.0, 320.0]) {
+    for (final width in [360.0, 320.0, 280.0]) {
       tester.view.physicalSize = Size(width, 800);
       await tester.pumpAndSettle();
       final left = tester.getRect(product);
@@ -153,34 +153,67 @@ void main() {
     });
   }
 
-  testWidgets('secondary text searches use side-by-side columns',
-      (tester) async {
-    addTearDown(tester.view.reset);
-    final recordSearchFocus = FocusNode();
-    addTearDown(recordSearchFocus.dispose);
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(600, 800);
-    await tester.pumpWidget(MaterialApp(
-      home: Scaffold(
-        body: BlueprintSearchBar(
-          load: () async => const [
-            SearchFilterField(
-                field: 'productName', label: 'Search by product name'),
-            SearchFilterField(field: 'upc', label: 'Search by UPC code'),
-          ],
-          values: const {},
-          onChanged: (_) {},
-          recordSearchFocus: recordSearchFocus,
+  for (final table in [false, true]) {
+    testWidgets(
+        'page searches stay side by side at every width (table: $table)',
+        (tester) async {
+      addTearDown(tester.view.reset);
+      final header = HeaderSearchController();
+      final recordSearchFocus = FocusNode();
+      addTearDown(header.dispose);
+      addTearDown(recordSearchFocus.dispose);
+      tester.view.devicePixelRatio = 1;
+      Map<String, String>? applied;
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: BlueprintSearchBar(
+            load: () async => [
+              if (!table) const SearchFilterField(field: 'q', label: 'Search'),
+              const SearchFilterField(
+                  field: 'productName', label: 'Search by product name'),
+              const SearchFilterField(
+                  field: 'status', label: 'Status', options: {'OPEN': 'Open'}),
+              const SearchFilterField(
+                  field: 'upc', label: 'Search by UPC code'),
+              const SearchFilterField(
+                  field: 'location',
+                  label: 'Location',
+                  options: {'A': 'Store'}),
+              const SearchFilterField(
+                  field: 'brand', label: 'Brand', quickSearch: false),
+            ],
+            values: const {},
+            onChanged: (values) => applied = values,
+            headerSearch: table ? null : header,
+            recordSearchFocus: table ? recordSearchFocus : null,
+          ),
         ),
-      ),
-    ));
-    await tester.pumpAndSettle();
+      ));
 
-    final name = tester.getSize(find.byKey(const ValueKey('productName')));
-    final upc = tester.getSize(find.byKey(const ValueKey('upc')));
-    expect(name.width, closeTo(upc.width, 0.1));
-    expect(name.width, lessThan(300));
-  });
+      for (final width in [320.0, 390.0, 600.0, 800.0, 1280.0]) {
+        tester.view.physicalSize = Size(width, width < 600 ? 800 : 600);
+        await tester.pumpAndSettle();
+        final name = tester.getRect(find.byKey(const ValueKey('productName')));
+        final upc = tester.getRect(find.byKey(const ValueKey('upc')));
+        final status = tester.getRect(find.byKey(const ValueKey('status')));
+        final location = tester.getRect(find.byKey(const ValueKey('location')));
+        expect(name.top, upc.top, reason: 'screen width $width');
+        expect(name.right, lessThan(upc.left));
+        expect(name.width, closeTo(upc.width, .1));
+        expect(status.top, location.top, reason: 'screen width $width');
+        expect(status.right, lessThan(location.left));
+        expect(status.width, closeTo(location.width, .1));
+        expect(find.byTooltip('Filters'), findsOneWidget);
+      }
+      expect(find.byKey(const ValueKey('search-q')), findsNothing);
+      await tester.enterText(
+          find.byKey(const ValueKey('search-productName')), 'Kibble');
+      await tester.enterText(find.byKey(const ValueKey('search-upc')), '123');
+      await tester.pumpAndSettle(const Duration(milliseconds: 250));
+      expect(applied, {'productName': 'Kibble', 'upc': '123'});
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('repeatable groups render configured dropdown choices',
       (tester) async {
@@ -2445,7 +2478,7 @@ void main() {
       (tester) async {
     addTearDown(tester.view.reset);
     tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(390, 844);
+    tester.view.physicalSize = const Size(320, 844);
     final queries = <Map<String, String>>[];
     final client = MockClient((request) async {
       final Object payload = switch (request.url.path) {
@@ -2537,6 +2570,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(BottomSheet), findsOneWidget);
     expect(find.text('From Date'), findsOneWidget);
+    final date =
+        tester.getRect(find.byKey(const ValueKey('filter-box-fromDate')));
+    final minQty =
+        tester.getRect(find.byKey(const ValueKey('filter-box-minQty')));
+    expect(date.top, minQty.top);
+    expect(date.right, lessThan(minQty.left));
+    expect(date.width, closeTo(minQty.width, .1));
     await tester.enterText(
         find.byKey(const ValueKey('filter-text-minQty')), '5x');
     await tester.tap(find.text('Apply filters'));

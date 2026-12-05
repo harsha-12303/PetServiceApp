@@ -6,8 +6,8 @@ import 'blueprint_dropdown.dart';
 import 'search_field_style.dart';
 import 'search_filter_dropdown.dart';
 
-/// The Filters box: every non-quick search field, in one column on phones
-/// and two on tablets, with Clear / Apply pinned at the bottom.
+/// The Filters box: non-quick search fields in two columns when there is a
+/// pair, with Clear / Apply pinned at the bottom.
 ///
 /// Pops with the chosen values (`{}` for Clear) or null when dismissed.
 class SearchFilterPanel extends StatefulWidget {
@@ -143,8 +143,9 @@ class _SearchFilterPanelState extends State<SearchFilterPanel> {
   Widget _grid(List<SearchFilterField> visible, List<SearchFilterField> all) =>
       LayoutBuilder(builder: (context, constraints) {
         const gap = 14.0;
-        final columns = constraints.maxWidth >= 520 ? 2 : 1;
-        final width = (constraints.maxWidth - (columns - 1) * gap) / columns;
+        final width = visible.length < 2
+            ? constraints.maxWidth
+            : (constraints.maxWidth - gap) / 2;
         return Wrap(
           spacing: gap,
           runSpacing: gap,
@@ -153,7 +154,7 @@ class _SearchFilterPanelState extends State<SearchFilterPanel> {
               SizedBox(
                 key: ValueKey('filter-box-${field.field}'),
                 width: width,
-                child: _buildField(field, all),
+                child: _buildField(field, all, compact: width < 145),
               ),
           ],
         );
@@ -215,7 +216,8 @@ class _SearchFilterPanelState extends State<SearchFilterPanel> {
     return value;
   }
 
-  Widget _buildField(SearchFilterField field, List<SearchFilterField> fields) {
+  Widget _buildField(SearchFilterField field, List<SearchFilterField> fields,
+      {required bool compact}) {
     void change(String? value) {
       if (_values[field.field] == value) return;
       setState(() {
@@ -227,7 +229,7 @@ class _SearchFilterPanelState extends State<SearchFilterPanel> {
     final decoration = searchFieldDecoration(
       label: field.label,
       hint: field.placeholder,
-      icon: searchFieldIcon(field),
+      icon: compact ? null : searchFieldIcon(field),
     );
     if (field.loadOptions != null) {
       return BlueprintDropdown(
@@ -249,6 +251,7 @@ class _SearchFilterPanelState extends State<SearchFilterPanel> {
           field: field,
           value: _values[field.field],
           onChanged: change,
+          compact: compact,
         );
       }
       return TextFormField(
