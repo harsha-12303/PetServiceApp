@@ -141,7 +141,10 @@ void main() {
         ],
       ),
       loadRecordDetails: (configuration, row, action) async {
-        requested.add(action.endpoint);
+        // Resolved as the repository does, so a pre-filled id shows up
+        // twice (/orders/18/18).
+        requested.add(configuration.recordEndpoint(action.endpoint!, row,
+            actionMappings: action.definition['mappings'], appendId: true));
         return AdminModuleData(columns: const [], records: [
           {
             ...row,

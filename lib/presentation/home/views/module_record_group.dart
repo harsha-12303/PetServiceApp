@@ -704,13 +704,14 @@ class _ModuleRecordGroupState extends State<ModuleRecordGroup> {
   List<ModuleFormFile> _selectedFiles(
       Map<String, Object?> row, ModuleFormField field) {
     final value = row[field.input.field];
-    return value is List<ModuleFormFile> ? value : const [];
+    return value is List
+        ? value.whereType<ModuleFormFile>().toList()
+        : const [];
   }
 
   /// Images already on the server (when editing): a URL or a list of URLs.
   List<String> _existingUrls(Map<String, Object?> row, ModuleFormField field) {
     final value = row[field.input.field];
-    if (value is List<ModuleFormFile>) return const [];
     if (value is String) return value.trim().isEmpty ? const [] : [value];
     if (value is List) {
       return [
@@ -835,71 +836,157 @@ class _ModuleRecordGroupState extends State<ModuleRecordGroup> {
     );
   }
 
+  /// Like the web form: the current server images under a badge, then a
+  /// dashed box with the newly picked files and an Upload tile. A single
+  /// image field replaces its current image; a multi-file field adds to it.
   Widget _uploadField(Map<String, Object?> row, ModuleFormField field) {
+    final name = field.input.field;
     final selected = _selectedFiles(row, field);
     final existing = _existingUrls(row, field);
     final enabled = _enabled && !_picking;
-    return _imageBox(
-      empty: 'No image selected',
-      children: [
-        for (final url in existing)
-          _thumbnail(
-            name: _fileName(url),
-            tooltip: 'Current image',
-            image: Image.network(
-              ApiConfig.resolveImageUrl(url) ?? url,
-              fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) =>
-                  const Icon(Icons.image_outlined, color: AppColors.primary),
-            ),
-            // Removing it sends the URL in `removeImages` on save.
-            onRemove: !enabled
-                ? null
-                : () => setState(() {
-                      row[field.input.field] = <String>[
-                        for (final other in existing)
-                          if (other != url) other,
-                      ];
-                    }),
+    final multiple = field.multipleFiles;
+    // Keeps the server images and picked files together in the row value.
+    void store(List<String> urls, List<ModuleFormFile> files) =>
+        setState(() => row[name] = <Object>[...urls, ...files]);
+    Widget current() => Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(children: [
+                Flexible(
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: multiple
+                          ? const Color(0xFFD3F5E6)
+                          : const Color(0xFFDDE4F0),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      'Current ${field.input.label}'.toUpperCase(),
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: multiple
+                            ? const Color(0xFF146C4A)
+                            : AppColors.primary,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  '${existing.length} image${existing.length == 1 ? '' : 's'}',
+                  style: const TextStyle(fontSize: 12, color: Colors.black54),
+                ),
+              ]),
+              const SizedBox(height: 10),
+              Wrap(spacing: 10, runSpacing: 10, children: [
+                for (final url in existing)
+                  _thumbnail(
+                    name: _fileName(url),
+                    tooltip: 'Current image',
+                    image: Image.network(
+                      ApiConfig.resolveImageUrl(url) ?? url,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => const Icon(
+                          Icons.image_outlined,
+                          color: AppColors.primary),
+                    ),
+                    // Removing it sends the URL in `removeImages` on save.
+                    onRemove: !enabled
+                        ? null
+                        : () => store([
+                              for (final other in existing)
+                                if (other != url) other
+                            ], selected),
+                  ),
+              ]),
+            ],
           ),
-        for (final file in selected)
-          _thumbnail(
-            name: file.name,
-            image: Image.memory(
-              file.bytes,
-              fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) =>
-                  const Icon(Icons.image_outlined, color: AppColors.primary),
+        );
+    final upload = Tooltip(
+      message: 'Upload ${field.input.label}',
+      child: Material(
+        color: AppColors.primarySoft,
+        borderRadius: BorderRadius.circular(10),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: enabled ? () => _pickImages(row, field) : null,
+          child: CustomPaint(
+            painter: _DashedBorder(AppColors.border, radius: 10),
+            child: SizedBox.square(
+              dimension: _m.thumbnail,
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  _picking
+                      ? const SizedBox.square(
+                          dimension: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.add_photo_alternate_outlined,
+                          color: AppColors.primary),
+                  const SizedBox(height: 6),
+                  const Text('Upload',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.primary,
+                      )),
+                ],
+              ),
             ),
-            onRemove: !enabled
-                ? null
-                : () => setState(() {
-                      row[field.input.field] = [
-                        for (final other in selected)
-                          if (other != file) other,
-                      ];
-                    }),
           ),
-      ],
-      action: OutlinedButton.icon(
-        style: OutlinedButton.styleFrom(
-          minimumSize: Size(0, _m.isPhone ? 46 : 48),
-          backgroundColor: AppColors.background,
-        ),
-        onPressed: enabled ? () => _pickImages(row, field) : null,
-        icon: _picking
-            ? const SizedBox.square(
-                dimension: 18,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
-            : const Icon(Icons.upload_file_outlined),
-        label: Text(
-          existing.isEmpty && selected.isEmpty
-              ? 'Choose ${field.input.label}'
-              : 'Replace ${field.input.label}',
-          overflow: TextOverflow.ellipsis,
         ),
       ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (existing.isNotEmpty) ...[
+          current(),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              multiple
+                  ? 'New files are added to the current images.'
+                  : 'A new file replaces the current image.',
+              style: const TextStyle(fontSize: 12, color: Colors.black54),
+            ),
+          ),
+        ],
+        CustomPaint(
+          painter: _DashedBorder(AppColors.border, radius: 12),
+          child: Padding(
+            padding: EdgeInsets.all(_m.isPhone ? 12 : 14),
+            child: Wrap(spacing: 10, runSpacing: 10, children: [
+              for (final file in selected)
+                _thumbnail(
+                  name: file.name,
+                  image: Image.memory(
+                    file.bytes,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => const Icon(
+                        Icons.image_outlined,
+                        color: AppColors.primary),
+                  ),
+                  onRemove: !enabled
+                      ? null
+                      : () => store(existing, [
+                            for (final other in selected)
+                              if (other != file) other
+                          ]),
+                ),
+              // A single image field holds one new file at a time.
+              if (multiple || selected.isEmpty) upload,
+            ]),
+          ),
+        ),
+      ],
     );
   }
 
@@ -946,7 +1033,14 @@ class _ModuleRecordGroupState extends State<ModuleRecordGroup> {
           _rows.contains(row) &&
           error == null &&
           selected.isNotEmpty) {
-        setState(() => row[field.input.field] = selected);
+        // Several files: added to what the row has. One: replaces it.
+        setState(() => row[field.input.field] = field.multipleFiles
+            ? <Object>[
+                ..._existingUrls(row, field),
+                ..._selectedFiles(row, field),
+                ...selected,
+              ]
+            : selected);
       }
     } on Exception {
       error = 'Could not open the selected images.';
@@ -960,4 +1054,32 @@ class _ModuleRecordGroupState extends State<ModuleRecordGroup> {
       }
     }
   }
+}
+
+/// A dashed rounded-rectangle outline around its child.
+class _DashedBorder extends CustomPainter {
+  const _DashedBorder(this.color, {required this.radius});
+
+  final Color color;
+  final double radius;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1;
+    final outline = Path()
+      ..addRRect(
+          RRect.fromRectAndRadius(Offset.zero & size, Radius.circular(radius)));
+    for (final metric in outline.computeMetrics()) {
+      for (var d = 0.0; d < metric.length; d += 9) {
+        canvas.drawPath(metric.extractPath(d, d + 5), paint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DashedBorder old) =>
+      old.color != color || old.radius != radius;
 }

@@ -1108,7 +1108,7 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
     if (path == null) return null;
     final mappings = (view ?? print.definition)['mappings'];
     final hasIdPlaceholder = RegExp(r'\{(?!version\})[\w.]+\}').hasMatch(path);
-    var endpoint = hasIdPlaceholder
+    final endpoint = hasIdPlaceholder
         ? config.recordEndpoint(path, record, actionMappings: mappings)
         : null;
     if (endpoint == null) {
@@ -1121,9 +1121,14 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
           record['orderId'] ??
           record['orderNo'];
       if (id == null || id.toString().trim().isEmpty) return null;
-      endpoint = dashboardRecordPath(path, id.toString());
     }
-    return AdminRowAction({'action': 'view', 'dataApi': endpoint});
+    // The template, as View Bill sends it: loadRecordDetails fills in the
+    // record id itself (a resolved URL would get the id appended twice).
+    return AdminRowAction({
+      'action': 'view',
+      'dataApi': path,
+      if (mappings != null) 'mappings': mappings,
+    });
   }
 
   Future<Map<String, dynamic>?> _chooseVariant(

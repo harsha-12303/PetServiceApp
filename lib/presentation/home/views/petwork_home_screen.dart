@@ -385,17 +385,21 @@ class _PetWorkHomeScreenState extends State<PetWorkHomeScreen> {
     if (endpoint == null) {
       throw const AppException('This table has no bill details endpoint.');
     }
-    final detailAction = AdminRowAction({
-      'action': 'view',
-      'dataApi': dashboardRecordPath(endpoint, id),
-    });
+    // The template: loadRecordDetails fills in the id from the row itself
+    // (a resolved URL would get the id appended twice).
+    final detailAction = AdminRowAction({'action': 'view', 'dataApi': endpoint});
     await Navigator.of(context).push<void>(MaterialPageRoute(
       builder: (_) => WalkInBillScreen(
         title: action.title,
         load: () => _authorized(() => _repository.loadRecordDetails(
               _token,
               config,
-              row,
+              {
+                ...row,
+                'id': row['id'] ?? id,
+                if (table.recordIdField case final field?)
+                  if (row[field] == null) field: id,
+              },
               rowAction: detailAction,
             )),
         allowPrinting: true,

@@ -80,7 +80,8 @@ class _ThermalInvoiceScreenState extends State<ThermalInvoiceScreen> {
       final receipt = await _capture(paper);
       if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
       await printer.send(selection, receipt);
-      _notice('Bill sent to ${selection.device.name}.');
+      // The printer can still be changed from here.
+      _notice('Bill sent to ${selection.device.name}.', selectPrinter: true);
     } on PlatformException catch (error) {
       _notice(error.message ?? 'Could not send the bill to the printer.',
           selectPrinter:
@@ -131,17 +132,12 @@ class _ThermalInvoiceScreenState extends State<ThermalInvoiceScreen> {
         appBar: AppBar(
           title: const Text('Print Bill'),
           actions: [
-            if (widget.printer.available) ...[
-              IconButton(
-                  tooltip: 'Select Bluetooth printer',
-                  icon: const Icon(Icons.print_outlined),
-                  onPressed:
-                      _printing ? null : () => _print(changePrinter: true)),
+            // Prints to the saved printer, or asks for one the first time.
+            if (widget.printer.available)
               IconButton(
                   tooltip: 'Print bill',
                   icon: const Icon(Icons.print),
                   onPressed: _printing ? null : () => _print()),
-            ],
           ],
         ),
         body: Column(
