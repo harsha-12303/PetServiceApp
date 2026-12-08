@@ -144,6 +144,11 @@ internal class ThermalPrinterChannel(
                             Thread.sleep(12)
                         }
                         output.flush()
+                        // flush() does not wait for the bytes to leave the
+                        // phone, and closing the socket drops what is still
+                        // queued: the cut command at the very end. Without
+                        // it the printer only cuts after its idle timeout.
+                        Thread.sleep(1000)
                     } finally {
                         timeout.cancel(false)
                         activeSocket.compareAndSet(socket, null)

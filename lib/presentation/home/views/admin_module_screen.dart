@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/errors/app_exception.dart';
 import '../../../core/network/api_config.dart';
+import '../../../core/utils/value_format.dart';
 import '../../../domain/entities/models.dart';
 import '../../../domain/repositories/admin_module_repository.dart';
 import '../../../domain/repositories/catalog_repository.dart';
@@ -16,6 +17,7 @@ import '../../shared/widgets/barcode_scanner_dialog.dart';
 import '../../shared/widgets/blueprint_product_card.dart';
 import '../../shared/widgets/blueprint_search_bar.dart';
 import '../../shared/widgets/product_card.dart';
+import '../../shared/widgets/menu_icons.dart';
 import '../../shared/widgets/product_cart_action.dart';
 import 'module_record_screen.dart';
 import 'record_views.dart';
@@ -28,6 +30,7 @@ class AdminModuleScreen extends StatefulWidget {
     required this.load,
     this.loadFiltered,
     this.loadPage,
+    this.loadMore,
     this.loadSearchFields,
     this.loadCreateForm,
     this.createRecord,
@@ -51,6 +54,13 @@ class AdminModuleScreen extends StatefulWidget {
     Map<String, String> filters,
     AdminModuleConfiguration? configuration,
   )? loadPage;
+
+  /// The next page (0-based) of the same list, for infinite scroll.
+  final Future<AdminModuleData> Function(
+    Map<String, String> filters,
+    AdminModuleConfiguration configuration,
+    int page,
+  )? loadMore;
   final Future<List<SearchFilterField>?> Function()? loadSearchFields;
   final Future<ModuleRecordForm> Function(AdminModuleConfiguration)?
       loadCreateForm;
@@ -89,6 +99,50 @@ class AdminModuleScreen extends StatefulWidget {
 
 class _AdminModuleScreenState extends State<AdminModuleScreen> {
   late Future<AdminModuleData> _data;
+  bool _loadingMore = false;
+
+  /// Loads the next page when the list is scrolled near its end.
+  bool _onScroll(ScrollNotification notification) {
+    if (notification.metrics.axis == Axis.vertical &&
+        notification.metrics.extentAfter < 600) {
+      _loadNextPage();
+    }
+    return false;
+  }
+
+  Future<void> _loadNextPage() async {
+    final data = _lastLoaded;
+    final config = _configuration;
+    final loadMore = widget.loadMore;
+    if (data == null ||
+        !data.hasMore ||
+        _loadingMore ||
+        loadMore == null ||
+        config == null) {
+      return;
+    }
+    final filters = Map.of(_filters);
+    setState(() => _loadingMore = true);
+    try {
+      final next = await loadMore(filters, config, data.page + 1);
+      // Ignore a page of a list that has since been reloaded or refiltered.
+      if (!mounted || !identical(_lastLoaded, data)) return;
+      final merged = data.appending(next);
+      _lastLoaded = merged;
+      if (filters.isEmpty) _unfiltered = merged;
+      setState(() => _data = Future.value(merged));
+    } on Exception catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(error is AppException
+                ? error.message
+                : 'Could not load more records.')));
+      }
+    } finally {
+      if (mounted) setState(() => _loadingMore = false);
+    }
+  }
+
   Map<String, String> _filters = const {};
   bool _runningAction = false;
 
@@ -104,6 +158,12 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
   AdminModuleData? _unfiltered;
   AdminModuleData? _lastLoaded;
   bool _usesTableLayout = false;
+
+  /// The display mode the user picked (null: the blueprint's default).
+  String? _displayMode;
+
+  bool _isTable(AdminModuleConfiguration? config) =>
+      config != null && (_displayMode ?? config.defaultDisplayMode) == 'table';
   String _localRecordQuery = '';
 
   /// Bumped on refresh so the search bar reloads its blueprint too.
@@ -272,7 +332,7 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
       if (mounted && showsProducts != _showsProducts) {
         setState(() => _showsProducts = showsProducts);
       }
-      final useTable = _configuration?.usesTableLayout == true;
+      final useTable = _isTable(_configuration);
       if (mounted && useTable != _usesTableLayout) {
         setState(() => _usesTableLayout = useTable);
       }
@@ -315,7 +375,7 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final records = FutureBuilder<AdminModuleData>(
+    final list = FutureBuilder<AdminModuleData>(
       future: _data,
       builder: (context, snapshot) {
         final loading = snapshot.connectionState != ConnectionState.done;
@@ -359,6 +419,13 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
             ),
         ]);
       },
+    );
+    final records = NotificationListener<ScrollNotification>(
+      onNotification: _onScroll,
+      child: Column(children: [
+        Expanded(child: list),
+        if (_loadingMore) const LinearProgressIndicator(minHeight: 2),
+      ]),
     );
     final body = RefreshIndicator(onRefresh: _refresh, child: records);
     return Scaffold(
@@ -417,14 +484,17 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
           child: Text(_isOffers ? 'Nothing here yet.' : 'No records found.')));
     }
     final products = data.products ?? data.catalogProducts;
-    if (products != null) return _blueprintProductGrid(data, products);
-    if (data.configuration?.usesTableLayout == true) {
+    // Product cards, unless the user switched this page to the table view.
+    if (products != null && _displayMode != 'table') {
+      return _blueprintProductGrid(data, products);
+    }
+    if (_isTable(data.configuration) ||
+        products != null && data.configuration != null) {
       final config = data.configuration!;
       return LayoutBuilder(builder: (context, constraints) {
-        final columns = data.columns
-            .where(
-                (column) => constraints.maxWidth >= 600 || column.showOnMobile)
-            .toList(growable: false);
+        final columns = constraints.maxWidth >= 600
+            ? data.columns
+            : phoneColumns(data.columns);
         if (columns.isEmpty) {
           return _pullable(
               const Center(child: Text('No display fields configured.')));
@@ -436,6 +506,9 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
           textOf: (record, column) => _displayValue(record, column.field),
           actions: (record) => _recordActions(config, record),
           hasCreateButton: _canCreate && config.createAction != null,
+          onOpen: _openAction(config, data.records) == null
+              ? null
+              : (record) => _openRecord(config, record),
         );
       });
     }
@@ -450,9 +523,7 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
           record,
           availableWidth: (width * 0.5).clamp(0.0, 260.0).toDouble(),
         );
-    final columns = data.columns
-        .where((column) => isWide || column.showOnMobile)
-        .toList(growable: false);
+    final columns = isWide ? data.columns : phoneColumns(data.columns);
     if (columns.isEmpty) {
       return const Center(child: Text('No display fields configured.'));
     }
@@ -464,13 +535,35 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
         actions: actions,
       );
     }
+    final config = data.configuration;
     return RecordCardList(
       columns: columns,
       records: data.records,
       cell: _cell,
       textOf: (record, column) => _displayValue(record, column.field),
       actions: actions,
+      onOpen: config == null || _openAction(config, data.records) == null
+          ? null
+          : (record) => _openRecord(config, record),
     );
+  }
+
+  /// What tapping a record does: its "view" action (even when hidden), else
+  /// its edit action (one with a form link).
+  AdminRowAction? _openAction(
+      AdminModuleConfiguration config, List<Map<String, dynamic>> records) {
+    final view = config.rowAction('view', includeHidden: true);
+    if (view != null) return AdminRowAction(view);
+    return config.rowActions
+        .where((action) => action.isEdit && action.blueprintApi != null)
+        .firstOrNull;
+  }
+
+  Future<void> _openRecord(
+      AdminModuleConfiguration config, Map<String, dynamic> record) async {
+    final action = _openAction(config, [record]);
+    if (action == null || !_canRunAction(action, record)) return;
+    await _runRowAction(config, record, action);
   }
 
   /// Cards showing exactly the blueprint's columns: `display: false` ones are
@@ -517,16 +610,19 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
     final config = data.configuration;
     if (config != null) {
       final view = config.rowAction('view', includeHidden: true);
-      if (_cartCatalog != null && view != null && item.product.upc != null) {
+      // Opens by variant id, else by UPC.
+      if (_cartCatalog != null &&
+          view != null &&
+          item.product.cartLineId != null) {
         await _openProductPage(item);
         return;
       }
       final action = [
-        ...config.rowActions
-            .where((action) => action.isEdit && action.blueprintApi != null),
         if (view != null) AdminRowAction(view),
         ...config.rowActions
             .where((action) => action.isView && !action.isPrint),
+        ...config.rowActions
+            .where((action) => action.isEdit && action.blueprintApi != null),
       ].where((action) => _canRunAction(action, item.record)).firstOrNull;
       if (action != null) {
         await _runRowAction(config, item.record, action);
@@ -594,7 +690,30 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
     final cart = _cart;
     final cartAction = _cartHeaderAction(_configuration);
     final label = cartAction?['displayName']?.toString().trim();
+    final modes = _configuration?.displayModes ?? const [];
+    final currentMode =
+        _displayMode ?? _configuration?.defaultDisplayMode ?? 'cards';
     return [
+      if (modes.length > 1)
+        PopupMenuButton<String>(
+          key: const ValueKey('display-mode'),
+          tooltip: 'Display mode',
+          icon: Icon(currentMode == 'table'
+              ? Icons.view_list_rounded
+              : Icons.grid_view_rounded),
+          onSelected: (mode) => setState(() {
+            _displayMode = mode;
+            _usesTableLayout = mode == 'table';
+          }),
+          itemBuilder: (_) => [
+            for (final (label, value) in modes)
+              CheckedPopupMenuItem(
+                value: value,
+                checked: value == currentMode,
+                child: Text(label),
+              ),
+          ],
+        ),
       if (_canSearch)
         if (_usesTableLayout)
           IconButton(
@@ -642,7 +761,7 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
             if (configuration == null ||
                 action == null ||
                 action['display'] == false ||
-                action['blueprintApi'] is! String) {
+                blueprintLinkOf(action) == null) {
               return const SizedBox.shrink();
             }
             // The icon already shows "+", so drop one from the label.
@@ -681,12 +800,13 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
   Future<void> _openEditor({
     required String title,
     required Future<ModuleRecordForm> Function() load,
+    String? subtitle,
   }) async {
     final saved = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) => ModuleRecordScreen(
           title: title,
-          sectionName: widget.item.name,
+          sectionName: subtitle ?? widget.item.name,
           load: load,
           submit: widget.createRecord ??
               (_, __) async {
@@ -740,7 +860,7 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
 
   /// One field of a record: a thumbnail for image columns, else its text.
   Widget _cell(Map<String, dynamic> record, AdminModuleColumn column) =>
-      column.isImage
+      column.isImage || isImageValue(record[column.field])
           ? _AdminThumbnail(source: record[column.field])
           : Text(
               _displayValue(record, column.field),
@@ -749,6 +869,10 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
             );
 
   IconData? _actionIcon(AdminRowAction action, {bool plain = false}) {
+    if (iconForName(action.definition['iconName']?.toString())
+        case final icon?) {
+      return icon;
+    }
     if (_isBillPrint(action)) return Icons.print_outlined;
     if (action.isDelete) return Icons.delete_outline_rounded;
     if (action.isView) return Icons.visibility_outlined;
@@ -916,13 +1040,18 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
       }
       return;
     }
+    // A product with several pack sizes and no variant id or UPC of its own
+    // must pick one first.
     final needsVariant = config.needsVariant(action) &&
-        config.recordValue(record, 'upc') == null;
+        packId(record, RecordKey.variantId) == null;
     final target = needsVariant ? await _chooseVariant(record) : record;
     if (!mounted || target == null) return;
-    if (!action.isDelete && action.blueprintApi != null) {
+    if (!action.isDelete &&
+        !action.opensDetails &&
+        action.blueprintApi != null) {
       await _openEditor(
         title: action.label,
+        subtitle: recordTitle(target),
         load: () => widget.loadRowForm!(config, target, action),
       );
       return;
@@ -979,7 +1108,7 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
     if (path == null) return null;
     final mappings = (view ?? print.definition)['mappings'];
     final hasIdPlaceholder = RegExp(r'\{(?!version\})[\w.]+\}').hasMatch(path);
-    var endpoint = hasIdPlaceholder
+    final endpoint = hasIdPlaceholder
         ? config.recordEndpoint(path, record, actionMappings: mappings)
         : null;
     if (endpoint == null) {
@@ -992,35 +1121,44 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
           record['orderId'] ??
           record['orderNo'];
       if (id == null || id.toString().trim().isEmpty) return null;
-      endpoint = dashboardRecordPath(path, id.toString());
     }
-    return AdminRowAction({'action': 'view', 'dataApi': endpoint});
+    // The template, as View Bill sends it: loadRecordDetails fills in the
+    // record id itself (a resolved URL would get the id appended twice).
+    return AdminRowAction({
+      'action': 'view',
+      'dataApi': path,
+      if (mappings != null) 'mappings': mappings,
+    });
   }
 
   Future<Map<String, dynamic>?> _chooseVariant(
       Map<String, dynamic> record) async {
     final raw = record['variants'];
     final variants = raw is List
-        ? raw.whereType<Map>().where(
-            (variant) => variant['upc']?.toString().trim().isNotEmpty == true)
+        ? raw
+            .whereType<Map>()
+            .where((variant) => packId(variant, RecordKey.variantId) != null)
+            .toList(growable: false)
         : const <Map>[];
     if (variants.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('No UPC is available for this action.')),
-      );
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('No variant or UPC is available for this action.')));
       return null;
     }
-    final id = await showDialog<String>(
+    final chosen = await showDialog<Map>(
       context: context,
       builder: (context) => SimpleDialog(
         title: const Text('Choose a variant'),
         children: [
           for (final variant in variants)
             SimpleDialogOption(
-              onPressed: () =>
-                  Navigator.of(context).pop(variant['upc'].toString()),
+              onPressed: () => Navigator.of(context).pop(variant),
               child: Text(
-                [variant['unitSize'], variant['unitType'], variant['upc']]
+                [
+                  variant['unitSize'],
+                  variant['unitType'],
+                  upcOf(variant) ?? variantIdOf(variant),
+                ]
                     .where(
                         (value) => value?.toString().trim().isNotEmpty == true)
                     .join(' '),
@@ -1029,7 +1167,14 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
         ],
       ),
     );
-    return id == null ? null : {...record, 'upc': id};
+    if (chosen == null) return null;
+    final variantId = variantIdOf(chosen);
+    final upc = upcOf(chosen);
+    return {
+      ...record,
+      if (variantId != null) 'variantId': variantId,
+      if (upc != null) 'upc': upc,
+    };
   }
 
   Future<void> _confirmAction(
@@ -1090,7 +1235,7 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
         value = value is Map ? value[key] : null;
       }
     }
-    return value?.toString() ?? '—';
+    return formatCellValue(value);
   }
 }
 

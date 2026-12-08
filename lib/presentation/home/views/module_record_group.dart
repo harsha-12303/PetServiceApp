@@ -2,8 +2,12 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../../../core/constants/app_colors.dart';
+import '../../../core/errors/app_exception.dart';
 import '../../../core/network/api_config.dart';
+import '../../../domain/forms/form_rules.dart';
 import '../../../domain/repositories/admin_module_repository.dart';
+import '../../shared/widgets/blueprint_dropdown.dart';
+import '../../shared/widgets/searchable_option_field.dart';
 import 'record_form_layout.dart';
 
 /// Read-only label/value pairs, laid out as an even grid of tiles.
@@ -85,11 +89,16 @@ class ModuleRecordGroup extends StatefulWidget {
     required this.onSaved,
     this.canUpload = false,
     this.metrics = FormMetrics.phone,
+    this.onDeleteRow,
   });
 
   final ModuleFormGroup group;
   final bool enabled;
   final bool canUpload;
+
+  /// Deletes a loaded row on the server (the form's deleteApi); rows added
+  /// in the form are just dropped.
+  final Future<void> Function(Map<String, Object?> row)? onDeleteRow;
   final FormMetrics metrics;
   final ValueChanged<List<Map<String, Object?>>> onSaved;
 
@@ -108,9 +117,47 @@ class _ModuleRecordGroupState extends State<ModuleRecordGroup> {
   bool _picking = false;
   bool get _enabled => widget.enabled && !widget.group.readOnly;
   FormMetrics get _m => widget.metrics;
-  late final _rows = widget.group.initialRows
-      .map((row) => Map<String, Object?>.of(row))
-      .toList();
+  late final List<Map<String, Object?>> _rows = _initialRows();
+
+  /// The rows that came from the server (by identity).
+  final Set<Map<String, Object?>> _loaded = Set.identity();
+  final Set<Map<String, Object?>> _deleting = Set.identity();
+
+  List<Map<String, Object?>> _initialRows() {
+    final rows = [
+      for (final row in widget.group.initialRows) Map<String, Object?>.of(row),
+    ];
+    _loaded.addAll(rows);
+    // A new form starts with minItems rows (a nonrepeatableGroup with one).
+    if (widget.enabled && !widget.group.readOnly) {
+      while (rows.length < widget.group.minItems) {
+        rows.add(_newRow());
+      }
+    }
+    return rows;
+  }
+
+  Future<void> _removeRow(int index) async {
+    final row = _rows[index];
+    final delete = widget.onDeleteRow;
+    if (delete == null || !_loaded.contains(row)) {
+      setState(() => _rows.removeAt(index));
+      return;
+    }
+    setState(() => _deleting.add(row));
+    try {
+      await delete(row);
+      if (mounted) setState(() => _rows.remove(row));
+    } on Exception catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(error is AppException
+              ? error.message
+              : 'Could not delete the row.')));
+    } finally {
+      if (mounted) setState(() => _deleting.remove(row));
+    }
+  }
 
   Map<String, Object?> _newRow() => {
         for (final field in widget.group.fields)
@@ -133,21 +180,21 @@ class _ModuleRecordGroupState extends State<ModuleRecordGroup> {
               field.isRequired &&
               _selectedFiles(row, field).isEmpty &&
               _existingUrls(row, field).isEmpty) {
-            return 'Choose ${field.input.label} for every size.';
+            return 'Choose ${field.input.label} for every row.';
           }
         }
       }
     }
     if (_rows.length < group.minItems) {
-      return 'Add at least ${group.minItems} size row(s).';
+      return 'Add at least ${group.minItems} row${group.minItems == 1 ? '' : 's'}.';
     }
     if (group.maxItems case final max? when _rows.length > max) {
-      return 'Use at most $max size rows.';
+      return 'Use at most $max row${max == 1 ? '' : 's'}.';
     }
     if (group.uniqueBy case final field?) {
       if (_rows.map((row) => _text(row, field).toLowerCase()).toSet().length <
           _rows.length) {
-        return 'Each size must have a unique ${_label(field)}.';
+        return 'Each row must have a unique ${_label(field)}.';
       }
     }
     if (group.uniqueTogether.isNotEmpty &&
@@ -158,7 +205,7 @@ class _ModuleRecordGroupState extends State<ModuleRecordGroup> {
                 .toSet()
                 .length <
             _rows.length) {
-      return 'Each size must have a unique ${group.uniqueTogether.map(_label).join(' and ')}.';
+      return 'Each row must have a unique ${group.uniqueTogether.map(_label).join(' and ')}.';
     }
     if (group.singleTrueField case final field?) {
       if (_rows.where((row) => _text(row, field) == 'true').length > 1) {
@@ -221,7 +268,7 @@ class _ModuleRecordGroupState extends State<ModuleRecordGroup> {
                 : Icons.straighten_outlined,
             metrics: _m,
             subtitle: group.helperText,
-            trailing: _countBadge(),
+            trailing: group.isSingle ? null : _countBadge(),
           ),
           SizedBox(height: _m.isPhone ? 4 : 8),
           if (_rows.isEmpty) _emptyState(),
@@ -242,7 +289,7 @@ class _ModuleRecordGroupState extends State<ModuleRecordGroup> {
                 ),
               ]),
             ),
-          if (_enabled) ...[
+          if (_enabled && !group.isSingle) ...[
             SizedBox(height: _m.isPhone ? 12 : 16),
             if (_m.isPhone)
               addButton
@@ -300,7 +347,9 @@ class _ModuleRecordGroupState extends State<ModuleRecordGroup> {
 
   Widget _buildRow(Map<String, Object?> row, int index) {
     final group = widget.group;
-    final label = '${group.isTransferReceipt ? 'Item' : 'Size'} ${index + 1}';
+    final label = group.isSingle
+        ? group.input.label
+        : '${group.isTransferReceipt ? 'Item' : 'Row'} ${index + 1}';
     final variantName =
         group.isTransferReceipt ? _text(row, 'variantName') : '';
     final editable = group.fields.map((field) => field.input.field).toSet();
@@ -372,15 +421,23 @@ class _ModuleRecordGroupState extends State<ModuleRecordGroup> {
                   ),
                 ),
               ),
-              if (_enabled)
-                IconButton(
-                  tooltip: 'Remove ${label.toLowerCase()}',
-                  color: const Color(0xFFB3261E),
-                  onPressed: _rows.length <= group.minItems
-                      ? null
-                      : () => setState(() => _rows.removeAt(index)),
-                  icon: const Icon(Icons.delete_outline),
-                )
+              if (_enabled && !group.isSingle)
+                _deleting.contains(row)
+                    ? const Padding(
+                        padding: EdgeInsets.all(12),
+                        child: SizedBox.square(
+                          dimension: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                      )
+                    : IconButton(
+                        tooltip: 'Remove ${label.toLowerCase()}',
+                        color: const Color(0xFFB3261E),
+                        onPressed: _rows.length <= group.minItems
+                            ? null
+                            : () => _removeRow(index),
+                        icon: const Icon(Icons.delete_outline),
+                      )
               else
                 const SizedBox(height: 40),
             ]),
@@ -404,12 +461,17 @@ class _ModuleRecordGroupState extends State<ModuleRecordGroup> {
                   rowGap: _m.isPhone ? 14 : 18,
                   columnGap: _m.isPhone ? 12 : 16,
                   items: [
+                    // Hidden fields (visibilityCriteria, or a conditional
+                    // dropdown waiting for its parent) are not shown, so
+                    // they are not validated either.
                     for (final field in group.fields)
-                      FormGridItem(
-                        _buildField(row, field),
-                        fullWidth: field.fieldType == 'checkbox' ||
-                            field.fieldType == 'fileupload',
-                      ),
+                      if (field.input.isVisible(_rowValues(row)))
+                        FormGridItem(
+                          _buildField(row, field),
+                          key: ValueKey(field.input.field),
+                          fullWidth: field.fieldType == 'checkbox' ||
+                              field.fieldType == 'fileupload',
+                        ),
                   ],
                 ),
               ],
@@ -418,6 +480,46 @@ class _ModuleRecordGroupState extends State<ModuleRecordGroup> {
         ],
       ),
     );
+  }
+
+  /// A row's values as text, for visibility rules and dependent options.
+  Map<String, String> _rowValues(Map<String, Object?> row) => {
+        for (final entry in row.entries)
+          if (entry.value != null &&
+              entry.value is! List &&
+              entry.value is! Map)
+            entry.key: '${entry.value}',
+      };
+
+  /// Whether any child field reacts to its siblings.
+  late final bool _reactive = widget.group.fields.any((field) =>
+      field.input.dependencies.isNotEmpty ||
+      field.input.visibilityCriteria != null);
+
+  /// Sets [name] in [row] and resets the fields whose options depend on
+  /// it (valuesDependOnField), then re-evaluates the row.
+  void _changeRow(Map<String, Object?> row, String name, String? value,
+      {bool rebuild = true}) {
+    if (value == null || value.isEmpty) {
+      row.remove(name);
+    } else {
+      row[name] = value;
+    }
+    final changed = {name};
+    var grew = true;
+    while (grew) {
+      grew = false;
+      for (final field in widget.group.fields) {
+        final child = field.input.field;
+        if (!changed.contains(child) &&
+            field.input.dependencies.any(changed.contains)) {
+          row.remove(child);
+          changed.add(child);
+          grew = true;
+        }
+      }
+    }
+    if (rebuild) setState(() {});
   }
 
   Widget _buildField(Map<String, Object?> row, ModuleFormField field) {
@@ -494,6 +596,36 @@ class _ModuleRecordGroupState extends State<ModuleRecordGroup> {
       hint: field.input.placeholder,
       helper: field.helperText,
     );
+    String? requireChoice(String? value) =>
+        (value?.trim() ?? '').isEmpty && field.isRequired
+            ? requiredMessage(field.input.label)
+            : null;
+    if (field.input.searchOptions case final search?) {
+      return shell(SearchableOptionField(
+        search: search,
+        initialOptions: options ?? const {},
+        initialValue: _text(row, name).isEmpty ? null : _text(row, name),
+        decoration: decoration,
+        style: _m.inputStyle,
+        enabled: _enabled,
+        validator: requireChoice,
+        onChanged: (value) => _changeRow(row, name, value),
+      ));
+    }
+    if (field.input.loadOptions != null) {
+      final values = _rowValues(row);
+      return shell(BlueprintDropdown(
+        key: ValueKey((name, field.input.optionsKey(values))),
+        field: field.input,
+        values: values,
+        decoration: decoration,
+        style: _m.inputStyle,
+        emptyLabel: 'Select',
+        enabled: _enabled,
+        onChanged: (value) => _changeRow(row, name, value),
+        validator: requireChoice,
+      ));
+    }
     if (options != null) {
       final current = _text(row, name);
       return shell(DropdownButtonFormField<String>(
@@ -509,21 +641,9 @@ class _ModuleRecordGroupState extends State<ModuleRecordGroup> {
                 value: option.key,
                 child: Text(option.value, overflow: TextOverflow.ellipsis)),
         ],
-        onChanged: !_enabled
-            ? null
-            : (value) => setState(() {
-                  if (value == null || value.isEmpty) {
-                    row.remove(name);
-                  } else {
-                    row[name] = value;
-                  }
-                }),
-        validator: (value) {
-          final text = value?.trim() ?? '';
-          return text.isEmpty && field.isRequired
-              ? 'Select ${field.input.label}'
-              : null;
-        },
+        onChanged:
+            !_enabled ? null : (value) => _changeRow(row, name, value),
+        validator: requireChoice,
       ));
     }
     return shell(TextFormField(
@@ -539,25 +659,27 @@ class _ModuleRecordGroupState extends State<ModuleRecordGroup> {
         prefixStyle:
             isPrice ? _m.inputStyle.copyWith(color: AppColors.primary) : null,
       ),
-      onChanged: (value) {
-        final text = value.trim();
-        if (text.isEmpty) {
-          row.remove(name);
-        } else {
-          row[name] = text;
-        }
-      },
+      // Re-evaluates the row only when a sibling depends on it.
+      onChanged: (value) =>
+          _changeRow(row, name, value.trim(), rebuild: _reactive),
       validator: (value) {
         final text = value?.trim() ?? '';
-        if (text.isEmpty) {
-          return field.isRequired ? 'Enter ${field.input.label}' : null;
-        }
-        if (field.minLength case final min? when text.length < min) {
-          return 'Use at least $min characters.';
-        }
-        if (field.maxLength case final max? when text.length > max) {
-          return 'Use at most $max characters.';
-        }
+        // mandatory, sizes, allowValues (maxValueField: prices below).
+        final error = validateFormText(
+          isPrice
+              ? ModuleFormField(
+                  input: field.input,
+                  isRequired: field.isRequired,
+                  minLength: field.minLength,
+                  maxLength: field.maxLength,
+                  allowedValues: field.allowedValues,
+                )
+              : field,
+          text,
+          sibling: (name) => _text(row, name),
+          labelOf: _label,
+        );
+        if (error != null || text.isEmpty) return error;
         if (isInteger &&
             (!RegExp(r'^\d+$').hasMatch(text) || int.tryParse(text) == null)) {
           return 'Enter a whole number.';
@@ -582,13 +704,14 @@ class _ModuleRecordGroupState extends State<ModuleRecordGroup> {
   List<ModuleFormFile> _selectedFiles(
       Map<String, Object?> row, ModuleFormField field) {
     final value = row[field.input.field];
-    return value is List<ModuleFormFile> ? value : const [];
+    return value is List
+        ? value.whereType<ModuleFormFile>().toList()
+        : const [];
   }
 
   /// Images already on the server (when editing): a URL or a list of URLs.
   List<String> _existingUrls(Map<String, Object?> row, ModuleFormField field) {
     final value = row[field.input.field];
-    if (value is List<ModuleFormFile>) return const [];
     if (value is String) return value.trim().isEmpty ? const [] : [value];
     if (value is List) {
       return [
@@ -713,71 +836,157 @@ class _ModuleRecordGroupState extends State<ModuleRecordGroup> {
     );
   }
 
+  /// Like the web form: the current server images under a badge, then a
+  /// dashed box with the newly picked files and an Upload tile. A single
+  /// image field replaces its current image; a multi-file field adds to it.
   Widget _uploadField(Map<String, Object?> row, ModuleFormField field) {
+    final name = field.input.field;
     final selected = _selectedFiles(row, field);
     final existing = _existingUrls(row, field);
     final enabled = _enabled && !_picking;
-    return _imageBox(
-      empty: 'No image selected',
-      children: [
-        for (final url in existing)
-          _thumbnail(
-            name: _fileName(url),
-            tooltip: 'Current image',
-            image: Image.network(
-              ApiConfig.resolveImageUrl(url) ?? url,
-              fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) =>
-                  const Icon(Icons.image_outlined, color: AppColors.primary),
-            ),
-            // Removing it sends the URL in `removeImages` on save.
-            onRemove: !enabled
-                ? null
-                : () => setState(() {
-                      row[field.input.field] = <String>[
-                        for (final other in existing)
-                          if (other != url) other,
-                      ];
-                    }),
+    final multiple = field.multipleFiles;
+    // Keeps the server images and picked files together in the row value.
+    void store(List<String> urls, List<ModuleFormFile> files) =>
+        setState(() => row[name] = <Object>[...urls, ...files]);
+    Widget current() => Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(children: [
+                Flexible(
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: multiple
+                          ? const Color(0xFFD3F5E6)
+                          : const Color(0xFFDDE4F0),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      'Current ${field.input.label}'.toUpperCase(),
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: multiple
+                            ? const Color(0xFF146C4A)
+                            : AppColors.primary,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  '${existing.length} image${existing.length == 1 ? '' : 's'}',
+                  style: const TextStyle(fontSize: 12, color: Colors.black54),
+                ),
+              ]),
+              const SizedBox(height: 10),
+              Wrap(spacing: 10, runSpacing: 10, children: [
+                for (final url in existing)
+                  _thumbnail(
+                    name: _fileName(url),
+                    tooltip: 'Current image',
+                    image: Image.network(
+                      ApiConfig.resolveImageUrl(url) ?? url,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => const Icon(
+                          Icons.image_outlined,
+                          color: AppColors.primary),
+                    ),
+                    // Removing it sends the URL in `removeImages` on save.
+                    onRemove: !enabled
+                        ? null
+                        : () => store([
+                              for (final other in existing)
+                                if (other != url) other
+                            ], selected),
+                  ),
+              ]),
+            ],
           ),
-        for (final file in selected)
-          _thumbnail(
-            name: file.name,
-            image: Image.memory(
-              file.bytes,
-              fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) =>
-                  const Icon(Icons.image_outlined, color: AppColors.primary),
+        );
+    final upload = Tooltip(
+      message: 'Upload ${field.input.label}',
+      child: Material(
+        color: AppColors.primarySoft,
+        borderRadius: BorderRadius.circular(10),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: enabled ? () => _pickImages(row, field) : null,
+          child: CustomPaint(
+            painter: _DashedBorder(AppColors.border, radius: 10),
+            child: SizedBox.square(
+              dimension: _m.thumbnail,
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  _picking
+                      ? const SizedBox.square(
+                          dimension: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.add_photo_alternate_outlined,
+                          color: AppColors.primary),
+                  const SizedBox(height: 6),
+                  const Text('Upload',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.primary,
+                      )),
+                ],
+              ),
             ),
-            onRemove: !enabled
-                ? null
-                : () => setState(() {
-                      row[field.input.field] = [
-                        for (final other in selected)
-                          if (other != file) other,
-                      ];
-                    }),
           ),
-      ],
-      action: OutlinedButton.icon(
-        style: OutlinedButton.styleFrom(
-          minimumSize: Size(0, _m.isPhone ? 46 : 48),
-          backgroundColor: AppColors.background,
-        ),
-        onPressed: enabled ? () => _pickImages(row, field) : null,
-        icon: _picking
-            ? const SizedBox.square(
-                dimension: 18,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
-            : const Icon(Icons.upload_file_outlined),
-        label: Text(
-          existing.isEmpty && selected.isEmpty
-              ? 'Choose ${field.input.label}'
-              : 'Replace ${field.input.label}',
-          overflow: TextOverflow.ellipsis,
         ),
       ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (existing.isNotEmpty) ...[
+          current(),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              multiple
+                  ? 'New files are added to the current images.'
+                  : 'A new file replaces the current image.',
+              style: const TextStyle(fontSize: 12, color: Colors.black54),
+            ),
+          ),
+        ],
+        CustomPaint(
+          painter: _DashedBorder(AppColors.border, radius: 12),
+          child: Padding(
+            padding: EdgeInsets.all(_m.isPhone ? 12 : 14),
+            child: Wrap(spacing: 10, runSpacing: 10, children: [
+              for (final file in selected)
+                _thumbnail(
+                  name: file.name,
+                  image: Image.memory(
+                    file.bytes,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => const Icon(
+                        Icons.image_outlined,
+                        color: AppColors.primary),
+                  ),
+                  onRemove: !enabled
+                      ? null
+                      : () => store(existing, [
+                            for (final other in selected)
+                              if (other != file) other
+                          ]),
+                ),
+              // A single image field holds one new file at a time.
+              if (multiple || selected.isEmpty) upload,
+            ]),
+          ),
+        ),
+      ],
     );
   }
 
@@ -824,7 +1033,14 @@ class _ModuleRecordGroupState extends State<ModuleRecordGroup> {
           _rows.contains(row) &&
           error == null &&
           selected.isNotEmpty) {
-        setState(() => row[field.input.field] = selected);
+        // Several files: added to what the row has. One: replaces it.
+        setState(() => row[field.input.field] = field.multipleFiles
+            ? <Object>[
+                ..._existingUrls(row, field),
+                ..._selectedFiles(row, field),
+                ...selected,
+              ]
+            : selected);
       }
     } on Exception {
       error = 'Could not open the selected images.';
@@ -838,4 +1054,32 @@ class _ModuleRecordGroupState extends State<ModuleRecordGroup> {
       }
     }
   }
+}
+
+/// A dashed rounded-rectangle outline around its child.
+class _DashedBorder extends CustomPainter {
+  const _DashedBorder(this.color, {required this.radius});
+
+  final Color color;
+  final double radius;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1;
+    final outline = Path()
+      ..addRRect(
+          RRect.fromRectAndRadius(Offset.zero & size, Radius.circular(radius)));
+    for (final metric in outline.computeMetrics()) {
+      for (var d = 0.0; d < metric.length; d += 9) {
+        canvas.drawPath(metric.extractPath(d, d + 5), paint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DashedBorder old) =>
+      old.color != color || old.radius != radius;
 }

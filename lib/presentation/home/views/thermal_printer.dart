@@ -6,7 +6,9 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 enum ReceiptPaper {
-  mm58('58 mm', 384, 320),
+  // layoutWidth = dots / 1.5 on both papers, so the receipt's 16 px text
+  // prints as the printer's 12x24-dot font: 32 or 48 characters a line.
+  mm58('58 mm', 384, 256),
   mm80('80 mm', 576, 384);
 
   const ReceiptPaper(this.label, this.dots, this.layoutWidth);
@@ -50,7 +52,7 @@ class ThermalPrinter {
       paper: ReceiptPaper.values
               .where((paper) => paper.name == paperName)
               .firstOrNull ??
-          ReceiptPaper.mm58,
+          ReceiptPaper.mm80,
     );
   }
 
@@ -127,5 +129,8 @@ Uint8List encodeThermalReceipt(ReceiptPixels pixels) {
     raster.add(
         Uint8List.sublistView(packed, top * rowBytes, (top + rows) * rowBytes));
   }
+  // GS V 65 0: feed the last line past the cutter and cut at once, instead
+  // of waiting for the printer's idle auto-cut.
+  raster.add(const [0x1d, 0x56, 65, 0]);
   return raster.takeBytes();
 }

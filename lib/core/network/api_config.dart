@@ -1,6 +1,6 @@
 abstract final class ApiConfig {
   static const baseUrl =
-      'https://hammer-hydrocodone-dealers-protocols.trycloudflare.com';
+      'https://nuts-dear-him-mia.trycloudflare.com';
   static const platformVersion = 'v1';
   static const checkoutBaseUrl =
       String.fromEnvironment('CHECKOUT_BASE_URL', defaultValue: baseUrl);

@@ -9,7 +9,7 @@ import 'package:petcare_services/presentation/home/views/thermal_invoice_screen.
 import 'package:petcare_services/presentation/home/views/thermal_printer.dart';
 
 void main() {
-  test('raster data packs black dots high-bit first without extra feed', () {
+  test('raster data packs black dots high-bit first, then cuts', () {
     final pixels = Uint8List.fromList([
       0, 0, 0, 255, // black
       255, 255, 255, 255, // white
@@ -28,6 +28,7 @@ void main() {
       1,
       0,
       0x90,
+      0x1d, 0x56, 65, 0, // feed to the cutter and cut
     ]);
   });
 
@@ -66,6 +67,7 @@ void main() {
         0,
         ...List.filled(rowBytes - 1, 0),
         0x01,
+        0x1d, 0x56, 65, 0, // feed to the cutter and cut
       ]);
     });
   }
@@ -141,7 +143,10 @@ void main() {
         ],
       ),
       loadRecordDetails: (configuration, row, action) async {
-        requested.add(action.endpoint);
+        // Resolved as the repository does, so a pre-filled id shows up
+        // twice (/orders/18/18).
+        requested.add(configuration.recordEndpoint(action.endpoint!, row,
+            actionMappings: action.definition['mappings'], appendId: true));
         return AdminModuleData(columns: const [], records: [
           {
             ...row,

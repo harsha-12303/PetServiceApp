@@ -15,16 +15,12 @@ class _Catalog implements CatalogRepository {
 
   @override
   Future<Product> getProductDetail(
-          {required String bearerToken, required String upc}) async =>
-      detail;
-  @override
-  Future<List<Product>> getProducts(
-          {required String bearerToken,
-          ProductFilters filters = const ProductFilters()}) async =>
-      const [];
-  @override
-  Future<List<String>> getBrandNames({required String bearerToken}) async =>
-      const [];
+      {required String bearerToken, String? upc, String? variantId}) async {
+    lookups.add(variantId ?? upc);
+    return detail;
+  }
+
+  final lookups = <String?>[];
 }
 
 Future<_Catalog> _open(WidgetTester tester, Product detail) async {

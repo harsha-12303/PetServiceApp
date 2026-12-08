@@ -171,6 +171,7 @@ class RecordCardList extends StatelessWidget {
     required this.cell,
     required this.textOf,
     required this.actions,
+    this.onOpen,
   });
 
   final List<AdminModuleColumn> columns;
@@ -178,6 +179,9 @@ class RecordCardList extends StatelessWidget {
   final RecordCellBuilder cell;
   final RecordTextOf textOf;
   final Widget Function(Map<String, dynamic> record) actions;
+
+  /// Tapping a card (its view, else its edit action).
+  final ValueChanged<Map<String, dynamic>>? onOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -194,79 +198,83 @@ class RecordCardList extends StatelessWidget {
         final titleText = title == null ? '' : textOf(record, title);
         return _FadeIn(
           index: index,
-          child: Container(
-            margin: const EdgeInsets.only(bottom: 12),
-            decoration: BoxDecoration(
-              color: AppColors.card,
-              borderRadius: BorderRadius.circular(18),
-              border:
-                  Border.all(color: AppColors.border.withValues(alpha: 0.7)),
-              boxShadow: [
-                BoxShadow(
-                  color: AppColors.primaryDark.withValues(alpha: 0.06),
-                  blurRadius: 14,
-                  offset: const Offset(0, 6),
-                ),
-              ],
-            ),
-            padding: const EdgeInsets.fromLTRB(14, 14, 8, 14),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                image != null
-                    ? ClipRRect(
-                        borderRadius: BorderRadius.circular(14),
-                        child: SizedBox.square(
-                          dimension: 56,
-                          child: cell(record, image),
-                        ),
-                      )
-                    : InitialsAvatar(text: titleText),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (title != null) ...[
-                        Text(
-                          title.label.toUpperCase(),
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            letterSpacing: 0.8,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.primary.withValues(alpha: 0.65),
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                      ],
-                      if (title != null)
-                        DefaultTextStyle.merge(
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w800,
-                            color: AppColors.text,
-                          ),
-                          child: cell(record, title),
-                        ),
-                      if (details.isNotEmpty) ...[
-                        const SizedBox(height: 8),
-                        Wrap(
-                          spacing: 18,
-                          runSpacing: 8,
-                          children: [
-                            for (final column in details)
-                              _Field(
-                                label: column.label,
-                                child: cell(record, column),
-                              ),
-                          ],
-                        ),
-                      ],
-                    ],
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onOpen == null ? null : () => onOpen!(record),
+            child: Container(
+              margin: const EdgeInsets.only(bottom: 12),
+              decoration: BoxDecoration(
+                color: AppColors.card,
+                borderRadius: BorderRadius.circular(18),
+                border:
+                    Border.all(color: AppColors.border.withValues(alpha: 0.7)),
+                boxShadow: [
+                  BoxShadow(
+                    color: AppColors.primaryDark.withValues(alpha: 0.06),
+                    blurRadius: 14,
+                    offset: const Offset(0, 6),
                   ),
-                ),
-                actions(record),
-              ],
+                ],
+              ),
+              padding: const EdgeInsets.fromLTRB(14, 14, 8, 14),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  image != null
+                      ? ClipRRect(
+                          borderRadius: BorderRadius.circular(14),
+                          child: SizedBox.square(
+                            dimension: 56,
+                            child: cell(record, image),
+                          ),
+                        )
+                      : InitialsAvatar(text: titleText),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (title != null) ...[
+                          Text(
+                            title.label.toUpperCase(),
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              letterSpacing: 0.8,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.primary.withValues(alpha: 0.65),
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                        ],
+                        if (title != null)
+                          DefaultTextStyle.merge(
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.text,
+                            ),
+                            child: cell(record, title),
+                          ),
+                        if (details.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 18,
+                            runSpacing: 8,
+                            children: [
+                              for (final column in details)
+                                _Field(
+                                  label: column.label,
+                                  child: cell(record, column),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  actions(record),
+                ],
+              ),
             ),
           ),
         );

@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../core/errors/app_exception.dart';
 import '../../../domain/repositories/admin_module_repository.dart';
 import '../../shared/widgets/blueprint_dropdown.dart';
+import '../../shared/widgets/searchable_option_field.dart';
 import 'module_record_group.dart';
+import '../../../domain/forms/form_rules.dart';
+import 'record_file_field.dart';
 import 'record_form_layout.dart';
 
 class ModuleRecordScreen extends StatefulWidget {
@@ -301,7 +305,8 @@ class _ModuleRecordScreenState extends State<ModuleRecordScreen> {
                                 group: group,
                                 metrics: m,
                                 enabled: !_saving && !form.readOnly,
-                                canUpload: form.multipart,
+                                canUpload: form.multipart || form.hasFiles,
+                                onDeleteRow: form.deleteRow,
                                 onSaved: (rows) =>
                                     _values[group.input.field] = rows,
                               ),
@@ -480,8 +485,10 @@ class _ModuleRecordScreenState extends State<ModuleRecordScreen> {
                   FormGridItem(
                     _buildField(m, form, field),
                     key: ValueKey((field, _resetGeneration)),
-                    fullWidth:
-                        field.isRadio || field.input.field == 'productDetails',
+                    fullWidth: field.isRadio ||
+                        field.isFile ||
+                        field.isCheckbox ||
+                        field.input.field == 'productDetails',
                   ),
               ],
             ),
@@ -509,27 +516,38 @@ class _ModuleRecordScreenState extends State<ModuleRecordScreen> {
   Widget _buildField(
       FormMetrics m, ModuleRecordForm form, ModuleFormField field) {
     final input = field.input;
-    final enabled = !_saving && !form.readOnly;
+    final editable = !_saving && !form.readOnly;
+    // `editable: false`: shown with its value, not editable.
+    final enabled = editable && !field.readOnly;
     final decoration =
         m.decoration(hint: input.placeholder, helper: field.helperText);
     String? validate(String? value) {
+      // A read-only value cannot be corrected by the user.
+      if (field.readOnly) return null;
       final text = value?.trim() ?? '';
-      final size = text.length;
-      if (size == 0) {
-        return field.isRequired
-            ? '${input.options == null && input.loadOptions == null ? 'Enter' : 'Select'} ${input.label}'
-            : null;
-      }
-      if (field.isProductCreateHsn) {
+      if (field.isProductCreateHsn && text.isNotEmpty) {
         return RegExp(r'^\d{4}(?:\d{2}){0,2}$').hasMatch(text)
             ? null
             : 'Enter a 4, 6, or 8 digit HSN code.';
       }
-      if (field.minLength case final minimum? when size < minimum) {
-        return 'Use at least $minimum characters.';
-      }
-      if (field.maxLength case final maximum? when size > maximum) {
-        return 'Use at most $maximum characters.';
+      // mandatory, minSize / maxSize, allowValues, maxValueField.
+      final error = validateFormText(
+        field,
+        text,
+        sibling: (name) => _draft[name],
+        labelOf: (name) =>
+            form.fields
+                .where((other) => other.input.field == name)
+                .firstOrNull
+                ?.input
+                .label ??
+            name,
+      );
+      if (error != null || text.isEmpty) return error;
+      if (field.isProductCreateHsn) {
+        return RegExp(r'^\d{4}(?:\d{2}){0,2}$').hasMatch(text)
+            ? null
+            : 'Enter a 4, 6, or 8 digit HSN code.';
       }
       if (field.isPercentage) {
         final percent = num.tryParse(text);
@@ -543,10 +561,8 @@ class _ModuleRecordScreenState extends State<ModuleRecordScreen> {
       return null;
     }
 
-    void save(String? value) {
-      final text = value?.trim() ?? '';
-      if (text.isNotEmpty) _values[input.field] = text;
-    }
+    // Every field is sent, empty ones included.
+    void save(String? value) => _values[input.field] = value?.trim() ?? '';
 
     Widget shell(Widget child) => FormFieldShell(
           label: input.label,
@@ -556,6 +572,60 @@ class _ModuleRecordScreenState extends State<ModuleRecordScreen> {
         );
 
     final options = input.options;
+    if (field.isCheckbox) {
+      return FormField<bool>(
+        initialValue: isChecked(_draft[input.field]),
+        onSaved: (value) => _values[input.field] = value == true,
+        builder: (state) => Material(
+          color: AppColors.primarySoft,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+            side: const BorderSide(color: AppColors.border),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: CheckboxListTile(
+            controlAffinity: ListTileControlAffinity.leading,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 6),
+            title: Text(input.label,
+                style: TextStyle(
+                  fontSize: m.labelSize + 0.5,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.text,
+                )),
+            subtitle: field.helperText == null ? null : Text(field.helperText!),
+            value: state.value == true,
+            onChanged: !enabled
+                ? null
+                : (value) {
+                    state.didChange(value == true);
+                    _changeValue(form, input.field, '${value == true}');
+                  },
+          ),
+        ),
+      );
+    }
+    if (field.isFile) {
+      return shell(RecordFileField(
+        field: field,
+        metrics: m,
+        enabled: enabled,
+        onSaved: (files) => _values[input.field] = files,
+      ));
+    }
+    if (input.searchOptions case final search?) {
+      return shell(SearchableOptionField(
+        key: ValueKey((input.field, _resetGeneration)),
+        search: search,
+        initialOptions: options ?? const {},
+        initialValue: _draft[input.field],
+        decoration: decoration,
+        style: m.inputStyle,
+        enabled: enabled,
+        validator: validate,
+        onSaved: save,
+        onChanged: (value) => _changeValue(form, input.field, value),
+      ));
+    }
     if (input.loadOptions != null) {
       return shell(BlueprintDropdown(
         key: ValueKey((input.optionsKey(_draft), _resetGeneration)),
@@ -638,7 +708,13 @@ class _ModuleRecordScreenState extends State<ModuleRecordScreen> {
       final multiline = input.field == 'productDetails';
       return shell(TextFormField(
         initialValue: _draft[input.field],
-        enabled: enabled,
+        enabled: editable,
+        readOnly: field.readOnly,
+        // maxSize limits typing too (no counter).
+        inputFormatters: [
+          if (field.maxLength case final max? when max > 0)
+            LengthLimitingTextInputFormatter(max),
+        ],
         style: m.inputStyle,
         keyboardType: field.isPercentage
             ? const TextInputType.numberWithOptions(decimal: true)

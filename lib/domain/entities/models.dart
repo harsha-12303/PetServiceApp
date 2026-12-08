@@ -5,11 +5,20 @@ class AuthTokens {
     required this.bearerToken,
     required this.refreshToken,
     required this.expiresIn,
+    this.expiresAt,
   });
 
   final String bearerToken;
   final String refreshToken;
+
+  /// Seconds the token is valid for, as the server sent it.
   final String expiresIn;
+
+  /// When the token stops being valid; null when unknown.
+  final DateTime? expiresAt;
+
+  bool get isExpired =>
+      expiresAt != null && !DateTime.now().isBefore(expiresAt!);
 }
 
 class AppSession {
@@ -309,27 +318,3 @@ double? parseLooseNumber(Object? value) {
   return match == null ? null : double.tryParse(match.group(0)!);
 }
 
-class ProductFilters {
-  const ProductFilters({
-    this.query = '',
-    this.brandName,
-    this.productType,
-    this.petType,
-    this.additionalParameters = const {},
-  });
-
-  final String query;
-  final String? brandName;
-  final String? productType;
-  final String? petType;
-  final Map<String, String> additionalParameters;
-
-  Map<String, String> get queryParameters => {
-        ...additionalParameters,
-        if (query.trim().isNotEmpty) 'q': query.trim(),
-        if (brandName != null && brandName!.isNotEmpty) 'brandName': brandName!,
-        if (productType != null && productType!.isNotEmpty)
-          'productType': productType!,
-        if (petType != null && petType!.isNotEmpty) 'petType': petType!,
-      };
-}

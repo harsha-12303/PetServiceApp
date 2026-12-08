@@ -3,9 +3,9 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../../api/api_exception.dart' show extractErrorMessage;
-import '../../api/records/record_utils.dart' show collectRecords;
 import '../../core/errors/app_exception.dart';
 import '../../core/network/api_config.dart';
+import '../../core/network/session_events.dart';
 import '../../domain/repositories/admin_module_repository.dart';
 
 class CatalogRemoteDataSource {
@@ -26,17 +26,11 @@ class CatalogRemoteDataSource {
     return path is String && path.trim().isNotEmpty ? path : null;
   }
 
-  Uri _endpoint(String? path, String fallback, {String? upc}) {
+  Uri _endpoint(String? path, String fallback) {
     final base = Uri.parse(ApiConfig.baseUrl);
-    var value = (path ?? fallback)
+    final value = (path ?? fallback)
         .trim()
         .replaceAll('{version}', ApiConfig.platformVersion);
-    if (upc != null) {
-      // Products are keyed by UPC.
-      value = value.replaceAll(
-          RegExp(r'\{(upc|recordId|id)\}', caseSensitive: false),
-          Uri.encodeComponent(upc));
-    }
     final parsed = Uri.tryParse(value);
     final uri = parsed == null ? null : base.resolveUri(parsed);
     if (uri == null ||
@@ -63,86 +57,74 @@ class CatalogRemoteDataSource {
     return _client
         .send(request)
         .then(http.Response.fromStream)
+        .then((response) {
+          reportStatus(response.statusCode);
+          return response;
+        })
         .timeout(const Duration(seconds: 20));
   }
 
-  Future<List<dynamic>> getProducts(
-    String bearerToken,
-    Map<String, String> filters,
-  ) async {
-    final endpoint = _endpoint(
-      filters.isEmpty
-          ? _configuration?.dataApi
-          : _configuration?.searchApi ?? _configuration?.dataApi,
-      '/catalog/platform/{version}/api/product',
-    );
-    final uri = endpoint.replace(queryParameters: {
-      'size': '50',
-      ...endpoint.queryParametersAll,
-      ...filters,
-    });
-    return _getCatalogRecords(uri, bearerToken, label: 'products');
-  }
-
-  Future<List<dynamic>> getBrands(String bearerToken) async {
-    final uri = Uri.parse(
-      '${ApiConfig.baseUrl}/catalog/platform/${ApiConfig.platformVersion}/api/brands',
-    ).replace(queryParameters: const {'size': '50', 'page': '0'});
-    return _getCatalogRecords(uri, bearerToken, label: 'brands');
-  }
-
-  Future<List<dynamic>> _getCatalogRecords(Uri uri, String bearerToken,
-      {required String label}) async {
-    final records = await collectRecords(uri, (page) async {
-      final response = await _request('GET', page, bearerToken);
-      final status = response.statusCode;
-      final success = status >= 200 && status < 300;
-      Object? body;
-      try {
-        final raw = utf8.decode(response.bodyBytes);
-        if (raw.trim().isNotEmpty) body = jsonDecode(raw);
-      } on FormatException {
-        if (success) {
-          throw AppException('The server returned invalid $label.');
-        }
-      }
-      if (!success) {
-        throw AppException(extractErrorMessage(body, status), status);
-      }
-      return (
-        body: status == 204 ? const [] : body,
-        headers: response.headers,
-      );
-    });
-    if (records == null) {
-      throw AppException('The server returned invalid $label.');
-    }
-    return records;
-  }
-
+  /// The product page's details, through the blueprint's view action.
+  ///
+  /// A pack size is named by its variant id or its UPC. `{variantId}`,
+  /// `{recordId}` and `{id}` try the variant id first, `{upc}` the UPC
+  /// first; when the server says "not found", the other id is tried.
   Future<Map<String, dynamic>> getProductDetail(
-    String bearerToken,
-    String upc,
-  ) async {
-    final uri = _endpoint(
-      _actionEndpoint('view', 'dataApi'),
-      '/catalog/platform/{version}/api/product/{upc}',
-      upc: upc,
-    );
+    String bearerToken, {
+    String? upc,
+    String? variantId,
+  }) async {
+    final template = _actionEndpoint('view', 'dataApi') ??
+        '/catalog/platform/{version}/api/product/{upc}';
+    String? clean(String? id) =>
+        id == null || id.trim().isEmpty ? null : id.trim();
+    final variant = clean(variantId);
+    final code = clean(upc);
+    if (variant == null && code == null) {
+      throw const AppException(
+          'This product has no variant id or UPC to look it up by.');
+    }
+    // First the preferred id for each placeholder, then the other one.
+    String fill({required bool swap}) =>
+        template.replaceAllMapped(_idPlaceholder, (match) {
+          final wantsUpc = (match[1]!.toLowerCase() == 'upc') != swap;
+          final id = wantsUpc ? code ?? variant : variant ?? code;
+          return Uri.encodeComponent(id!);
+        });
+    final paths = {fill(swap: false), fill(swap: true)};
+    AppException? notFound;
+    for (final path in paths) {
+      try {
+        return await _productDetail(bearerToken, _endpoint(path, path));
+      } on AppException catch (error) {
+        final missing = error.statusCode == 404 ||
+            error.message.toLowerCase().contains('not found');
+        if (!missing) rethrow;
+        notFound = error;
+      }
+    }
+    throw notFound!;
+  }
+
+  static final _idPlaceholder = RegExp(
+      r'\{(upc|recordId|id|variantId|varientId|variant_id)\}',
+      caseSensitive: false);
+
+  Future<Map<String, dynamic>> _productDetail(
+      String bearerToken, Uri uri) async {
     final response = await _request('GET', uri, bearerToken);
     Object? payload;
     try {
       payload = response.body.isEmpty ? null : jsonDecode(response.body);
     } on FormatException {
-      throw const AppException(
-          'The product details returned by the server are invalid.');
-    }
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      if (payload is Map && payload['detail'] is String) {
-        throw AppException(payload['detail'] as String);
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        throw const AppException(
+            'The product details returned by the server are invalid.');
       }
-      throw AppException(
-          'Could not load product details (HTTP ${response.statusCode}).');
+    }
+    final status = response.statusCode;
+    if (status < 200 || status >= 300) {
+      throw AppException(extractErrorMessage(payload, status), status);
     }
     if (payload is Map && payload['data'] is Map) {
       return Map<String, dynamic>.from(payload['data'] as Map);

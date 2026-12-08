@@ -40,14 +40,15 @@ void main() {
     expect(paths, ['/table', '/rows']);
 
     paths.clear();
-    await repo.load('t', item,
+    final searched = await repo.load('t', item,
         filters: {'q': 'a'}, configuration: first.configuration);
-    // The search URL is read once while the page is open...
+    // The search URL is read once while the page is open (kept on the
+    // page's configuration, which the screen passes back)...
     expect(paths, ['/search', '/rows/search']);
 
     paths.clear();
     await repo.load('t', item,
-        filters: {'q': 'ab'}, configuration: first.configuration);
+        filters: {'q': 'ab'}, configuration: searched.configuration);
     // ...after that every search is a single request.
     expect(paths, ['/rows/search']);
 

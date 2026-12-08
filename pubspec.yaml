@@ -33,6 +33,13 @@ flutter:
     - assets/images/logo.png
     - assets/images/logo_silhouette.png
     - assets/dashboards/
+  # Receipt font (bundled so printed bills look the same offline).
+  fonts:
+    - family: UbuntuMono
+      fonts:
+        - asset: assets/fonts/UbuntuMono-Regular.ttf
+        - asset: assets/fonts/UbuntuMono-Bold.ttf
+          weight: 700
 
 # App icon: `dart run flutter_launcher_icons`
 flutter_launcher_icons:

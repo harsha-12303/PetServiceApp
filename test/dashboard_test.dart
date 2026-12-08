@@ -450,7 +450,6 @@ void main() {
         },
         openRow: (_, __, ___) async {},
         drawer: const Drawer(),
-        onLogout: () {},
       ),
     ));
     await tester.pumpAndSettle();
@@ -635,7 +634,8 @@ void main() {
     expect(find.byTooltip('Sign out'), findsNothing);
     await tester.tap(find.byTooltip('Open navigation menu'));
     await tester.pumpAndSettle();
-    expect(find.text('Logout'), findsNothing);
+    // Every sub-menu's drawer offers Logout, not only the dashboard's.
+    expect(find.text('Logout'), findsOneWidget);
     await tester.tap(find.text('Dashboard'));
     await tester.pumpAndSettle();
     expect(find.byTooltip('Profile'), findsOneWidget);

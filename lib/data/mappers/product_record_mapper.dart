@@ -30,6 +30,12 @@ String? variantIdIn(Map? map) {
 String? variantIdOfRecord(Map record) {
   final own = variantIdIn(record);
   if (own != null) return own;
+  // A row for one pack size may nest it: {variant: {id: …}}.
+  final nested = record['variant'];
+  if (nested is Map) {
+    final id = variantIdIn(nested) ?? nested['id']?.toString().trim();
+    if (id != null && id.isNotEmpty) return id;
+  }
   final upc = upcOfRecord(record);
   final variants = record['variants'];
   if (upc == null || variants is! List) return null;

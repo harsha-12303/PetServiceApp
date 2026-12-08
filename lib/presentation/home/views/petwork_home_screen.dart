@@ -3,12 +3,12 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../../core/errors/app_exception.dart';
+import '../../../core/network/session_events.dart';
 import '../../../domain/entities/models.dart';
 import '../../../domain/repositories/admin_module_repository.dart';
 import '../../../domain/repositories/catalog_repository.dart';
 import '../../../domain/repositories/cart_repository.dart';
 import '../../orders/viewmodels/cart_view_model.dart';
-import '../../orders/views/create_order_screen.dart';
 import '../dashboard/dashboard_blueprint.dart';
 import '../dashboard/dashboard_screen.dart';
 import 'admin_module_screen.dart';
@@ -47,7 +47,6 @@ class _PetWorkHomeScreenState extends State<PetWorkHomeScreen> {
   bool _loggingOut = false;
   bool _hasDashboard = false;
   int _page = 0;
-  Future<AdminModuleConfiguration>? _orderConfiguration;
 
   /// The one cart of this session, shared by every screen.
   late final CartViewModel _cart = CartViewModel(
@@ -68,6 +67,10 @@ class _PetWorkHomeScreenState extends State<PetWorkHomeScreen> {
   @override
   void initState() {
     super.initState();
+    // Any 401, from any request, ends the session.
+    onSessionExpired = () {
+      if (mounted) unawaited(_logout());
+    };
     // Read the cart as soon as the user is signed in.
     unawaited(_cart.load(_token));
     _menuError = widget.session.menuError;
@@ -77,6 +80,7 @@ class _PetWorkHomeScreenState extends State<PetWorkHomeScreen> {
 
   @override
   void dispose() {
+    onSessionExpired = null;
     _cart.dispose();
     super.dispose();
   }
@@ -127,31 +131,13 @@ class _PetWorkHomeScreenState extends State<PetWorkHomeScreen> {
     }
   }
 
-  bool _isCreateOrder(MenuItem item) =>
-      [item.code, item.name].any((value) => value
-          .toLowerCase()
-          .replaceAll(RegExp(r'[\s_-]+'), '')
-          .contains('createorder'));
-
   void _select(MenuItem? item, MenuItem? parent) {
     _active = item;
     _parent = parent;
     _page++;
-    _orderConfiguration = item != null &&
-            _isCreateOrder(item) &&
-            widget.adminModuleRepository != null &&
-            _configurableCatalog != null
-        ? _authorized(() => _repository.loadConfiguration(_token, item,
-            parentCode: parent?.code,
-            includeSearchEndpoint: true)).then((configuration) {
-            // The order screen's cart uses this module's cart endpoint.
-            _cart.useModule(configuration);
-            return configuration;
-          })
-        : null;
   }
 
-  Widget _drawer({required bool isHome}) => AppDrawer(
+  Widget _drawer() => AppDrawer(
         menuItems: _menus,
         active: _active,
         activeParent: _parent,
@@ -162,7 +148,7 @@ class _PetWorkHomeScreenState extends State<PetWorkHomeScreen> {
         onHome: _hasDashboard || _menus.isEmpty
             ? null
             : () => setState(() => _select(null, null)),
-        onLogout: isHome ? _logout : null,
+        onLogout: _logout,
       );
 
   @override
@@ -181,12 +167,9 @@ class _PetWorkHomeScreenState extends State<PetWorkHomeScreen> {
             onUnauthorized: () => unawaited(_logout())),
         openBlueprint: _openBlueprint,
         openRow: _openRow,
-        drawer: _drawer(isHome: true),
+        drawer: _drawer(),
         onProfile: _openProfile,
       );
-    }
-    if (item != null && _isCreateOrder(item)) {
-      return _orders(item, key, _drawer(isHome: false));
     }
     if (item != null &&
         hasRepository &&
@@ -194,12 +177,12 @@ class _PetWorkHomeScreenState extends State<PetWorkHomeScreen> {
             item.dataTableBlueprintUrl != null ||
             item.dataApi != null)) {
       return _module(item,
-          key: key, drawer: _drawer(isHome: false), parentCode: _parent?.code);
+          key: key, drawer: _drawer(), parentCode: _parent?.code);
     }
     final isHome = item == null || item.isDashboard || item.children.isNotEmpty;
     return _shell(
       item != null && item.children.isEmpty ? item.name : 'PetCited',
-      _drawer(isHome: isHome),
+      _drawer(),
       isHome: isHome,
       body: _menuError != null
           ? Center(
@@ -236,38 +219,6 @@ class _PetWorkHomeScreenState extends State<PetWorkHomeScreen> {
         body: body,
       );
 
-  Widget _orders(MenuItem item, Key key, Widget drawer) {
-    final parentCode = _parent?.code;
-    Widget screen(CatalogRepository catalog) => CreateOrderScreen(
-          key: key,
-          bearerToken: _token,
-          catalogRepository: catalog,
-          cart: _cart,
-          drawer: drawer,
-          loadSearchFilters: widget.adminModuleRepository == null
-              ? null
-              : () => _authorized(() => _repository.loadSearchFilters(
-                  _token, item,
-                  parentCode: parentCode, includeQuickSearch: true)),
-        );
-    if (_orderConfiguration == null) return screen(widget.catalogRepository);
-    return FutureBuilder<AdminModuleConfiguration>(
-      key: key,
-      future: _orderConfiguration,
-      builder: (context, snapshot) {
-        if (snapshot.hasData) {
-          return screen(_configurableCatalog!.forModule(snapshot.requireData));
-        }
-        return _shell(item.name, drawer,
-            body: Center(
-              child: snapshot.hasError
-                  ? const Text('Could not load the order module configuration.')
-                  : const CircularProgressIndicator(),
-            ));
-      },
-    );
-  }
-
   Widget _module(MenuItem item,
           {Key? key, Widget? drawer, String? parentCode}) =>
       AdminModuleScreen(
@@ -276,6 +227,15 @@ class _PetWorkHomeScreenState extends State<PetWorkHomeScreen> {
         drawer: drawer,
         load: () => _authorized(
             () => _repository.load(_token, item, parentCode: parentCode)),
+        loadMore: (filters, configuration, page) =>
+            _authorized(() => _repository.load(
+                  _token,
+                  item,
+                  parentCode: parentCode,
+                  filters: filters,
+                  configuration: configuration,
+                  page: page,
+                )),
         loadPage: (filters, configuration) =>
             _authorized(() => _repository.load(
                   _token,
@@ -425,17 +385,21 @@ class _PetWorkHomeScreenState extends State<PetWorkHomeScreen> {
     if (endpoint == null) {
       throw const AppException('This table has no bill details endpoint.');
     }
-    final detailAction = AdminRowAction({
-      'action': 'view',
-      'dataApi': dashboardRecordPath(endpoint, id),
-    });
+    // The template: loadRecordDetails fills in the id from the row itself
+    // (a resolved URL would get the id appended twice).
+    final detailAction = AdminRowAction({'action': 'view', 'dataApi': endpoint});
     await Navigator.of(context).push<void>(MaterialPageRoute(
       builder: (_) => WalkInBillScreen(
         title: action.title,
         load: () => _authorized(() => _repository.loadRecordDetails(
               _token,
               config,
-              row,
+              {
+                ...row,
+                'id': row['id'] ?? id,
+                if (table.recordIdField case final field?)
+                  if (row[field] == null) field: id,
+              },
               rowAction: detailAction,
             )),
         allowPrinting: true,

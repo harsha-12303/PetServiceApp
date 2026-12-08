@@ -47,6 +47,10 @@ class PetCareApp extends StatelessWidget {
           sessionCache: sessionCache,
           loginScreenBuilder: buildLoginScreen,
           credentialsStore: credentialsStore,
+          registration: switch (authRepository) {
+            final AccountRegistration registration => registration,
+            _ => null,
+          },
         );
     return MaterialApp(
       title: 'PetCited',

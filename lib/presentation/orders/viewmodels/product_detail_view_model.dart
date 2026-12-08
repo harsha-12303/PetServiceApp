@@ -12,12 +12,14 @@ class ProductDetailViewModel extends ChangeNotifier {
   String? errorMessage;
   Product? product;
 
-  Future<void> load(String bearerToken, String upc) async {
+  /// Loads [product]'s details by its variant id, else its UPC.
+  Future<void> load(String bearerToken, Product product) async {
     isLoading = true;
     errorMessage = null;
     notifyListeners();
     try {
-      product = await _getProductDetail(bearerToken, upc);
+      this.product = await _getProductDetail(bearerToken,
+          upc: product.upc, variantId: product.variantId);
     } on AppException catch (error) {
       errorMessage = error.message;
     } on Exception {
