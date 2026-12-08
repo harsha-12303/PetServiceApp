@@ -207,7 +207,8 @@ class ModuleFormField {
   const ModuleFormField({
     required this.input,
     this.isRequired = false,
-    this.isProductCreateHsn = false,
+    this.pattern,
+    this.patternMessage,
     this.initialValue,
     this.minLength,
     this.maxLength,
@@ -246,7 +247,10 @@ class ModuleFormField {
       input.options == null &&
       input.loadOptions == null;
   final bool isRequired;
-  final bool isProductCreateHsn;
+  /// The rules' `pattern` (a regular expression the value must match) and
+  /// `patternMessage` (the error shown when it does not).
+  final String? pattern;
+  final String? patternMessage;
   final String? initialValue;
   final int? minLength;
   final int? maxLength;
@@ -342,6 +346,14 @@ class AdminRowAction {
   /// "view" with a dataApi opens the record's details, even when the action
   /// also links a form.
   bool get opensDetails => name == 'view' && dataApi != null;
+
+  /// `visibilityCriteria`, e.g. "field.status == 'DISPATCHED'": the rows the
+  /// action may run on. Null when the blueprint sets none.
+  String? get visibilityCriteria => _entry('visibilityCriteria');
+
+  /// `openAs`: "bill" (bill screen), "billPrint" (bill screen, printing
+  /// straight away) or "details". Null when the blueprint sets none.
+  String? get openAs => _entry('openAs')?.toLowerCase();
   String? get explicitMethod =>
       (_entry('httpMethod') ?? _entry('requestMethod') ?? _entry('method'))
           ?.toUpperCase();

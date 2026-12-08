@@ -525,12 +525,7 @@ class _ModuleRecordScreenState extends State<ModuleRecordScreen> {
       // A read-only value cannot be corrected by the user.
       if (field.readOnly) return null;
       final text = value?.trim() ?? '';
-      if (field.isProductCreateHsn && text.isNotEmpty) {
-        return RegExp(r'^\d{4}(?:\d{2}){0,2}$').hasMatch(text)
-            ? null
-            : 'Enter a 4, 6, or 8 digit HSN code.';
-      }
-      // mandatory, minSize / maxSize, allowValues, maxValueField.
+      // mandatory, minSize / maxSize, allowValues, pattern, maxValueField.
       final error = validateFormText(
         field,
         text,
@@ -544,11 +539,6 @@ class _ModuleRecordScreenState extends State<ModuleRecordScreen> {
             name,
       );
       if (error != null || text.isEmpty) return error;
-      if (field.isProductCreateHsn) {
-        return RegExp(r'^\d{4}(?:\d{2}){0,2}$').hasMatch(text)
-            ? null
-            : 'Enter a 4, 6, or 8 digit HSN code.';
-      }
       if (field.isPercentage) {
         final percent = num.tryParse(text);
         if (percent == null ||

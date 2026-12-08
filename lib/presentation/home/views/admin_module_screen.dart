@@ -19,6 +19,7 @@ import '../../shared/widgets/blueprint_search_bar.dart';
 import '../../shared/widgets/product_card.dart';
 import '../../shared/widgets/menu_icons.dart';
 import '../../shared/widgets/product_cart_action.dart';
+import '../dashboard/dashboard_blueprint.dart' show dashboardActionVisible;
 import 'module_record_screen.dart';
 import 'record_views.dart';
 import 'walk_in_bill_screen.dart';
@@ -35,6 +36,7 @@ class AdminModuleScreen extends StatefulWidget {
     this.loadCreateForm,
     this.createRecord,
     this.loadRowForm,
+    this.loadActionForm,
     this.runRowAction,
     this.loadRecordDetails,
     this.bearerToken,
@@ -71,6 +73,12 @@ class AdminModuleScreen extends StatefulWidget {
     Map<String, dynamic>,
     AdminRowAction,
   )? loadRowForm;
+
+  /// The form of a top-level (header) action, which has no record.
+  final Future<ModuleRecordForm> Function(
+    AdminModuleConfiguration,
+    AdminRowAction,
+  )? loadActionForm;
   final Future<void> Function(
     AdminModuleConfiguration,
     Map<String, dynamic>,
@@ -191,7 +199,18 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
             .replaceAll(RegExp(r'[^a-z]'), '')
             .contains('walkinorder'),
       );
-  String get _searchHint => _isCategories
+  /// A text the table blueprint sets under [key], else null.
+  static String? _blueprintText(AdminModuleConfiguration? config, String key) =>
+      switch (config?.blueprint[key]) {
+        final String text when text.trim().isNotEmpty => text.trim(),
+        _ => null,
+      };
+
+  String get _searchHint =>
+      _blueprintText(_configuration, 'searchPlaceholder') ??
+      _defaultSearchHint;
+
+  String get _defaultSearchHint => _isCategories
       ? 'Search category name…'
       : _moduleCode == 'brands'
           ? 'Search brand name…'
@@ -323,7 +342,11 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
   Future<AdminModuleData> _remember(Future<AdminModuleData> data) {
     final unfiltered = _filters.isEmpty;
     return data.then((value) {
+      final firstConfiguration =
+          _configuration == null && value.configuration != null;
       _configuration = value.configuration ?? _configuration;
+      // The header (search hint, actions) reads the blueprint.
+      if (mounted && firstConfiguration) setState(() {});
       _ensureCart(_configuration);
       _lastLoaded = value;
       if (unfiltered) _unfiltered = value;
@@ -481,7 +504,8 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
   Widget _recordsView(AdminModuleData data) {
     if (data.records.isEmpty) {
       return _pullable(Center(
-          child: Text(_isOffers ? 'Nothing here yet.' : 'No records found.')));
+          child: Text(_blueprintText(data.configuration, 'emptyMessage') ??
+              (_isOffers ? 'Nothing here yet.' : 'No records found.'))));
     }
     final products = data.products ?? data.catalogProducts;
     // Product cards, unless the user switched this page to the table view.
@@ -743,7 +767,115 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
         ),
         const SizedBox(width: 4),
       ],
+      FutureBuilder<AdminModuleData>(
+        future: _data,
+        builder: (context, snapshot) {
+          final config = snapshot.data?.configuration ?? _configuration;
+          return config == null
+              ? const SizedBox.shrink()
+              : _headerActionButtons(config);
+        },
+      ),
     ];
+  }
+
+  /// The blueprint's top-level actions other than create (the floating
+  /// button) and cart (the cart icon), e.g. "Bulk Upload".
+  List<AdminRowAction> _headerActions(AdminModuleConfiguration config) {
+    final create = config.createAction;
+    final cart = _cartHeaderAction(config);
+    return [
+      for (final action in config.actions)
+        if (action['action'] is String &&
+            (action['action'] as String).trim().isNotEmpty &&
+            action['display'] != false &&
+            !identical(action, create) &&
+            !identical(action, cart))
+          AdminRowAction(action),
+    ];
+  }
+
+  bool _canRunHeaderAction(AdminRowAction action) {
+    if (!action.opensDetails && action.blueprintApi != null) {
+      return widget.loadActionForm != null &&
+          (action.isView || widget.createRecord != null);
+    }
+    if (action.isView) {
+      return action.endpoint != null && widget.loadRecordDetails != null;
+    }
+    return action.endpoint != null &&
+        const {'POST', 'PUT', 'PATCH', 'DELETE'}.contains(action.method) &&
+        widget.runRowAction != null;
+  }
+
+  Widget _headerActionButtons(AdminModuleConfiguration config) {
+    final actions = _headerActions(config);
+    if (actions.isEmpty) return const SizedBox.shrink();
+    if (actions.length > 2) {
+      return PopupMenuButton<AdminRowAction>(
+        key: const ValueKey('header-actions'),
+        tooltip: 'More actions',
+        enabled: !_runningAction,
+        onSelected: (action) => _runHeaderAction(config, action),
+        itemBuilder: (_) => [
+          for (final action in actions)
+            PopupMenuItem(
+              value: action,
+              enabled: _canRunHeaderAction(action),
+              child: Text(action.label),
+            ),
+        ],
+      );
+    }
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final action in actions)
+          if (iconForName(action.definition['iconName']?.toString())
+              case final icon?)
+            IconButton(
+              tooltip: action.label,
+              icon: Icon(icon),
+              onPressed: _runningAction || !_canRunHeaderAction(action)
+                  ? null
+                  : () => _runHeaderAction(config, action),
+            )
+          else
+            TextButton(
+              onPressed: _runningAction || !_canRunHeaderAction(action)
+                  ? null
+                  : () => _runHeaderAction(config, action),
+              child: Text(action.label),
+            ),
+      ],
+    );
+  }
+
+  /// Runs a top-level action like a row action, without a record: its form
+  /// (`blueprintApi`), its data (a GET `dataApi`), or a confirmed write.
+  Future<void> _runHeaderAction(
+    AdminModuleConfiguration config,
+    AdminRowAction action,
+  ) async {
+    if (_runningAction || !_canRunHeaderAction(action)) return;
+    const noRecord = <String, dynamic>{};
+    if (!action.opensDetails && action.blueprintApi != null) {
+      await _openEditor(
+        title: action.label,
+        load: () => widget.loadActionForm!(config, action),
+      );
+      return;
+    }
+    if (action.isView) {
+      await Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => AdminModuleScreen(
+          item: MenuItem(code: widget.item.code, name: action.label),
+          load: () => widget.loadRecordDetails!(config, noRecord, action),
+        ),
+      ));
+      return;
+    }
+    await _confirmAction(config, noRecord, action);
   }
 
   bool get _canCreate =>
@@ -968,12 +1100,17 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
   }
 
   bool _canRunAction(AdminRowAction action, [Map<String, dynamic>? record]) {
+    // The blueprint's visibilityCriteria decide; without them, the built-in
+    // transfer status rules.
+    if (record != null &&
+        !(action.visibilityCriteria == null
+            ? _allowsActionForStatus(record, action)
+            : dashboardActionVisible(action.visibilityCriteria, record))) {
+      return false;
+    }
     if (_isBillPrint(action, record)) {
       return widget.loadRecordDetails != null &&
           _billViewAction(_configuration, action, record) != null;
-    }
-    if (record != null && !_allowsActionForStatus(record, action)) {
-      return false;
     }
     if (!action.isDelete && action.blueprintApi != null) {
       return widget.loadRowForm != null &&
@@ -1062,9 +1199,13 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
               .replaceAll(RegExp(r'[^a-z]'), '')
               .contains('bill') &&
           target['orderNo'] != null;
-      if (_isWalkInOrders ||
-          target['fulfilmentType']?.toString().toUpperCase() == 'WALK_IN' ||
-          isBillAction) {
+      // The blueprint's openAs decides; without it, the built-in guess.
+      if (action.openAs == null
+          ? _isWalkInOrders ||
+              target['fulfilmentType']?.toString().toUpperCase() ==
+                  'WALK_IN' ||
+              isBillAction
+          : action.openAs == 'bill') {
         await Navigator.of(context).push(MaterialPageRoute(
           builder: (_) => WalkInBillScreen(
             load: () => widget.loadRecordDetails!(config, target, action),
@@ -1085,11 +1226,13 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
   }
 
   bool _isBillPrint(AdminRowAction action, [Map<String, dynamic>? row]) =>
-      action.isPrint &&
-      (_isWalkInOrders ||
-          row?['orderNo'] != null ||
-          RegExp(r'bill|receipt|invoice|order', caseSensitive: false)
-              .hasMatch('${action.name} ${action.label}'));
+      action.openAs != null
+          ? action.openAs == 'billprint'
+          : action.isPrint &&
+              (_isWalkInOrders ||
+                  row?['orderNo'] != null ||
+                  RegExp(r'bill|receipt|invoice|order', caseSensitive: false)
+                      .hasMatch('${action.name} ${action.label}'));
 
   AdminRowAction? _billViewAction(
     AdminModuleConfiguration? config,
@@ -1188,7 +1331,9 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
         title: Text(action.isDelete ? 'Delete this record?' : action.label),
         content: action.isDelete
             ? null
-            : const Text('Apply this action to the selected record?'),
+            : Text(record.isEmpty
+                ? 'Run this action?'
+                : 'Apply this action to the selected record?'),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),

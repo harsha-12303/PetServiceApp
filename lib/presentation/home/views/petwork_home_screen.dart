@@ -260,6 +260,8 @@ class _PetWorkHomeScreenState extends State<PetWorkHomeScreen> {
                   record: record,
                   rowAction: action,
                 )),
+        loadActionForm: (config, action) => _authorized(() =>
+            _repository.loadCreateForm(_token, config, rowAction: action)),
         runRowAction: (config, record, action) => _authorized(
             () => _repository.runRowAction(_token, config, record, action)),
         loadRecordDetails: (config, record, action) => _authorized(() =>

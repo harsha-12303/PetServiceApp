@@ -9,7 +9,7 @@ final _onlyDigital = RegExp(r'^\d+$');
 
 /// Validates a text value against a blueprint field's rules (`rules[0]`):
 /// mandatory, minSize / maxSize, allowValues (alphaNumeric, alphaDigital,
-/// onlyDigital) and maxValueField. [sibling] reads another field's current
+/// onlyDigital), pattern / patternMessage and maxValueField. [sibling] reads another field's current
 /// value, and [labelOf] its label, for maxValueField.
 String? validateFormText(
   ModuleFormField field,
@@ -34,6 +34,17 @@ String? validateFormText(
       return 'Use only letters, digits, ".", "-" and "_".';
     case 'onlydigital' when !_onlyDigital.hasMatch(text):
       return 'Use digits only.';
+  }
+  if (field.pattern case final pattern?) {
+    final RegExp? regex;
+    try {
+      regex = RegExp(pattern);
+    } on FormatException {
+      return null; // A malformed pattern from the server is ignored.
+    }
+    if (!regex.hasMatch(text)) {
+      return field.patternMessage ?? 'Enter a valid ${field.input.label}.';
+    }
   }
   if (field.maxValueField case final other? when sibling != null) {
     final limit = num.tryParse(sibling(other)?.trim() ?? '');
