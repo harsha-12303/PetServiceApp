@@ -39,6 +39,15 @@ class BlueprintProductCard extends StatelessWidget {
     unitField,
   };
 
+  /// Record fields that make up [Product.cardTitle], besides the name.
+  static const _nameFields = {
+    'brandName',
+    'flavour',
+    'lifeStage',
+    'petType',
+    'categoryName',
+  };
+
   static double textHeight(double width, List<AdminModuleColumn> columns,
           {required bool compact}) =>
       CatalogProductCard.textHeight(
@@ -60,7 +69,9 @@ class BlueprintProductCard extends StatelessWidget {
     String? text(String field, [String? fallback]) =>
         shown.contains(field) ? _text(record[field]) ?? fallback : null;
 
-    final title = text(titleField) ??
+    // Brand + product name + flavour + life stage + pet type + category.
+    final named = text(titleField) != null;
+    final title = (named ? item.product.cardTitle : null) ??
         columns
             .where((c) => !c.isImage && !_placed.contains(c.field))
             .map((c) => _text(record[c.field]))
@@ -80,6 +91,8 @@ class BlueprintProductCard extends StatelessWidget {
     final stats = <String>[];
     for (final c in columns) {
       if (c.isImage || _placed.contains(c.field)) continue;
+      // Already part of the name.
+      if (named && _nameFields.contains(c.field)) continue;
       final value = record[c.field];
       final shownValue = _text(value);
       if (shownValue == null) continue;

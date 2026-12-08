@@ -2233,6 +2233,7 @@ void main() {
               {'field': 'mainImage', 'displayName': 'Image'},
               {'field': 'productName', 'displayName': 'Product Name'},
               {'field': 'brandName', 'displayName': 'Brand'},
+              {'field': 'breedSize', 'displayName': 'Breed Size'},
             ],
             'rowLevelActions': [
               {
@@ -2249,6 +2250,7 @@ void main() {
               'productName': 'Second Product',
               'sku': '2',
               'brandName': 'Pet Brand',
+              'breedSize': 'Small',
               'variants': [
                 {
                   'isDefault': true,
@@ -2286,14 +2288,14 @@ void main() {
         5);
     expect(find.text('Add +'), findsNothing);
     final secondCard = find.ancestor(
-      of: find.text('Second Product'),
+      of: find.text('Pet Brand Second Product'),
       matching: find.byType(BlueprintProductCard),
     );
     final delete =
         find.descendant(of: secondCard, matching: find.byTooltip('Delete'));
     void expectCompactSpacing() {
-      final title = tester.getRect(find.text('Second Product'));
-      final details = tester.getRect(find.text('Pet Brand'));
+      final title = tester.getRect(find.text('Pet Brand Second Product'));
+      final details = tester.getRect(find.text('Small'));
       final action = tester.getRect(delete);
       expect(details.top - title.bottom, inInclusiveRange(0, 8));
       expect(action.top - details.bottom, inInclusiveRange(0, 10));
@@ -2411,8 +2413,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(GridView), findsOneWidget);
-    expect(find.text('Treats'), findsOneWidget);
-    expect(find.text('Pet Brand'), findsOneWidget);
+    // Brand + name + flavour + life stage + pet type + category.
+    expect(
+        find.text('Pet Brand Treats Chicken Adult Cat Jerky'), findsOneWidget);
+    expect(find.text('Pet Brand'), findsNothing);
     expect(find.text('100g'), findsOneWidget);
     expect(find.text('\u20B999'), findsOneWidget);
     expect(find.text('500g'), findsNothing);
@@ -2703,9 +2707,10 @@ void main() {
     // Tablet: every displayed column, 5 per row.
     expect(columns(), 5);
     expect(find.byType(BlueprintProductCard), findsOneWidget);
-    expect(find.text('100 Vegetarian Veg'), findsOneWidget);
-    expect(find.text('Veg Dog Food · Pedigree · All Breed Sizes · Dog · Adult'),
+    expect(find.text('Pedigree 100 Vegetarian Veg Adult Dog Veg Dog Food'),
         findsOneWidget);
+    // Fields already in the name are not repeated below it.
+    expect(find.text('All Breed Sizes'), findsOneWidget);
     expect(find.text('20 kg'), findsOneWidget);
     expect(find.text('19%\nOFF'), findsOneWidget);
     expect(find.text('₹5,600'), findsOneWidget);
@@ -2757,7 +2762,8 @@ void main() {
     expect(tester.takeException(), isNull);
 
     // Tapping a card loads the product through the hidden view action...
-    await tester.tap(find.text('100 Vegetarian Veg'));
+    await tester
+        .tap(find.text('Pedigree 100 Vegetarian Veg Adult Dog Veg Dog Food'));
     await tester.pumpAndSettle();
     expect(requests, contains('GET /inventory/api/variants/2000000000243'));
     // ...on the shop-style product page, which keeps the cart button.

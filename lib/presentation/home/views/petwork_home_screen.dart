@@ -137,7 +137,7 @@ class _PetWorkHomeScreenState extends State<PetWorkHomeScreen> {
     _page++;
   }
 
-  Widget _drawer({required bool isHome}) => AppDrawer(
+  Widget _drawer() => AppDrawer(
         menuItems: _menus,
         active: _active,
         activeParent: _parent,
@@ -148,7 +148,7 @@ class _PetWorkHomeScreenState extends State<PetWorkHomeScreen> {
         onHome: _hasDashboard || _menus.isEmpty
             ? null
             : () => setState(() => _select(null, null)),
-        onLogout: isHome ? _logout : null,
+        onLogout: _logout,
       );
 
   @override
@@ -167,7 +167,7 @@ class _PetWorkHomeScreenState extends State<PetWorkHomeScreen> {
             onUnauthorized: () => unawaited(_logout())),
         openBlueprint: _openBlueprint,
         openRow: _openRow,
-        drawer: _drawer(isHome: true),
+        drawer: _drawer(),
         onProfile: _openProfile,
       );
     }
@@ -177,12 +177,12 @@ class _PetWorkHomeScreenState extends State<PetWorkHomeScreen> {
             item.dataTableBlueprintUrl != null ||
             item.dataApi != null)) {
       return _module(item,
-          key: key, drawer: _drawer(isHome: false), parentCode: _parent?.code);
+          key: key, drawer: _drawer(), parentCode: _parent?.code);
     }
     final isHome = item == null || item.isDashboard || item.children.isNotEmpty;
     return _shell(
       item != null && item.children.isEmpty ? item.name : 'PetCited',
-      _drawer(isHome: isHome),
+      _drawer(),
       isHome: isHome,
       body: _menuError != null
           ? Center(

@@ -150,7 +150,8 @@ class _ThermalInvoiceScreenState extends State<ThermalInvoiceScreen> {
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
                     child: SizedBox(
-                      width: _paper?.layoutWidth ?? 382,
+                      width:
+                          _paper?.layoutWidth ?? ReceiptPaper.mm80.layoutWidth,
                       child: RepaintBoundary(
                         key: _receiptKey,
                         child: MediaQuery.withNoTextScaling(
@@ -182,7 +183,7 @@ class _PrinterPicker extends StatefulWidget {
 
 class _PrinterPickerState extends State<_PrinterPicker> {
   late Future<List<PairedPrinter>> _devices = widget.printer.pairedPrinters();
-  late ReceiptPaper _paper = widget.previous?.paper ?? ReceiptPaper.mm58;
+  late ReceiptPaper _paper = widget.previous?.paper ?? ReceiptPaper.mm80;
 
   @override
   Widget build(BuildContext context) => AlertDialog(
@@ -342,6 +343,10 @@ class _Receipt extends StatelessWidget {
     }
     final total = _number(
         order['grandTotal'] ?? order['totalAmount'] ?? order['billTotal']);
+    final mrp = _number(order['mrpTotal']) ?? (completeMrp ? mrpTotal : null);
+    // What the customer saved against MRP; shown only when positive.
+    final saved =
+        mrp != null && total != null && mrp > total ? mrp - total : null;
     final invoice = _text(order['orderNo'] ??
         order['invoiceNumber'] ??
         order['billNo'] ??
@@ -350,14 +355,20 @@ class _Receipt extends StatelessWidget {
       color: Colors.white,
       child: Padding(
         padding: printingWidth
-            ? const EdgeInsets.symmetric(horizontal: 8, vertical: 4)
+            // The full print width: 48 characters a line on 80 mm.
+            ? const EdgeInsets.symmetric(vertical: 4)
             : const EdgeInsets.fromLTRB(16, 16, 16, 18),
         child: DefaultTextStyle(
+          // Monospaced sans-serif sized like the printer's own font: 16 px
+          // prints as 12x24 dots (about 9 pt), 48 characters a line on
+          // 80 mm. Line height matches the printer's default 30-dot spacing.
           style: const TextStyle(
               color: Colors.black,
-              fontSize: 13,
-              height: 1.22,
-              fontFamily: 'sans-serif'),
+              fontSize: 16,
+              height: 1.25,
+              fontFamily: 'UbuntuMono',
+              // Ubuntu Mono has no ₹ sign; the system font draws it.
+              fontFamilyFallback: ['sans-serif']),
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Row(children: [
@@ -376,8 +387,10 @@ class _Receipt extends StatelessWidget {
                 alignment: Alignment.centerLeft,
                 child: FittedBox(
                     fit: BoxFit.scaleDown,
-                    child: Text('petcited',
+                    child: Text('PetCited',
                         style: TextStyle(
+                            // The brand wordmark keeps its own font.
+                            fontFamily: 'sans-serif',
                             fontSize: 33,
                             fontWeight: FontWeight.w900,
                             letterSpacing: -1))),
@@ -389,12 +402,14 @@ class _Receipt extends StatelessWidget {
                       children: [
                     const Text('INVOICE',
                         style: TextStyle(
-                            fontWeight: FontWeight.w900,
-                            letterSpacing: 1.6,
-                            fontSize: 19)),
-                    Text(invoice,
-                        textAlign: TextAlign.right,
-                        style: const TextStyle(fontSize: 12)),
+                            fontWeight: FontWeight.w900, fontSize: 22)),
+                    // One line: shrinks slightly instead of wrapping.
+                    FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          invoice,
+                          maxLines: 1,
+                        )),
                   ])),
             ]),
             const _Rule(before: 6, after: 8),
@@ -435,13 +450,14 @@ class _Receipt extends StatelessWidget {
             _total(
                 'Total items (${_whole.format(units)} ${units == 1 ? 'unit' : 'units'})',
                 _text(order['itemCount'] ?? items.length)),
-            _total(
-                'MRP total',
-                _money(_number(order['mrpTotal']) ??
-                    (completeMrp ? mrpTotal : null))),
+            _total('MRP total', _money(mrp)),
             const _Rule(before: 8, after: 7, thickness: 4),
             _total('PAYABLE AMOUNT', _money(total, payable: true),
                 payable: true),
+            if (saved != null)
+              Text('You saved ${_money(saved)}',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontWeight: FontWeight.w900)),
             const _Rule(before: 7, thickness: 4),
             const _Rule(dashed: true, before: 7, after: 8),
             Text.rich(
@@ -450,13 +466,12 @@ class _Receipt extends StatelessWidget {
                       text: _payment,
                       style: const TextStyle(fontWeight: FontWeight.w800)),
                 ]),
-                textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 14)),
+                textAlign: TextAlign.center),
             const _Rule(dashed: true, before: 9, after: 7),
             const Text('Thank you for shopping with PetCited!',
-                textAlign: TextAlign.center, style: TextStyle(fontSize: 12)),
+                textAlign: TextAlign.center),
             const Text('This is a computer-generated invoice.',
-                textAlign: TextAlign.center, style: TextStyle(fontSize: 12)),
+                textAlign: TextAlign.center),
           ]),
         ),
       ),
@@ -467,7 +482,7 @@ class _Receipt extends StatelessWidget {
         padding: const EdgeInsets.only(bottom: 3),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           SizedBox(
-              width: 75,
+              width: 80, // 10 characters
               child: Text(label,
                   style: const TextStyle(fontWeight: FontWeight.w800))),
           Expanded(child: Text(value)),
@@ -480,12 +495,11 @@ class _Receipt extends StatelessWidget {
           Expanded(
               child: Text(label,
                   style: payable
-                      ? const TextStyle(
-                          fontWeight: FontWeight.w900, letterSpacing: .4)
+                      ? const TextStyle(fontWeight: FontWeight.w900)
                       : null)),
           Text(value,
               style: payable
-                  ? const TextStyle(fontWeight: FontWeight.w900, fontSize: 20)
+                  ? const TextStyle(fontWeight: FontWeight.w900, fontSize: 22)
                   : null),
         ]),
       );
@@ -507,21 +521,30 @@ class _ItemColumns extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final style = heading
-        ? const TextStyle(
-            fontSize: 11, fontWeight: FontWeight.w900, letterSpacing: .7)
-        : null;
+    final style = heading ? const TextStyle(fontWeight: FontWeight.w900) : null;
+    // Only the price is bold on an item line.
     final bold = style ?? const TextStyle(fontWeight: FontWeight.w800);
     return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Expanded(flex: 4, child: Text(name, style: bold)),
+      Expanded(
+          flex: 7,
+          // At most three lines; a longer name ends in "…".
+          child: Text(name,
+              style: style,
+              maxLines: heading ? null : 3,
+              overflow: heading ? null : TextOverflow.ellipsis)),
       const SizedBox(width: 6),
-      Expanded(child: Text(qty, textAlign: TextAlign.center, style: style)),
       Expanded(
-          flex: 2, child: Text(mrp, textAlign: TextAlign.right, style: style)),
-      Expanded(
-          flex: 2, child: Text(price, textAlign: TextAlign.right, style: bold)),
+          flex: 2, child: Text(qty, textAlign: TextAlign.center, style: style)),
+      Expanded(flex: 4, child: _amount(mrp, style)),
+      Expanded(flex: 5, child: _amount(price, bold)),
     ]);
   }
+
+  /// One line, right-aligned; shrinks a little rather than wrapping.
+  static Widget _amount(String text, TextStyle? style) => FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerRight,
+      child: Text(text, maxLines: 1, style: style));
 }
 
 class _Rule extends StatelessWidget {
