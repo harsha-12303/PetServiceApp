@@ -9,13 +9,31 @@ import 'data/repositories/auth_repository_impl.dart';
 import 'data/repositories/cart_repository_impl.dart';
 import 'data/repositories/admin_module_repository_impl.dart';
 import 'data/repositories/catalog_repository_impl.dart';
+import 'domain/entities/models.dart';
 import 'presentation/app.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final sessionCache = SessionLocalDataSource();
-  final cachedSession = await sessionCache.read();
+  var cachedSession = await sessionCache.read();
   final authRepository = AuthRepositoryImpl(AuthRemoteDataSource());
+  // Submenus and their blueprint links change on the server, so a saved
+  // session gets a fresh menu on every start (the saved one if offline).
+  if (cachedSession != null) {
+    try {
+      final menuItems = await authRepository
+          .getMenuItems(cachedSession.tokens.bearerToken)
+          .timeout(const Duration(seconds: 8));
+      cachedSession = AppSession(
+        tokens: cachedSession.tokens,
+        menuItems: menuItems,
+        email: cachedSession.email,
+      );
+      await sessionCache.save(cachedSession);
+    } on Exception {
+      // Keep the saved menu.
+    }
+  }
   runApp(
     PetCareApp(
       authRepository: authRepository,

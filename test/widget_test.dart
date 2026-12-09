@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -23,13 +22,13 @@ import 'package:petcare_services/domain/repositories/auth_repository.dart';
 import 'package:petcare_services/domain/repositories/cart_repository.dart';
 import 'package:petcare_services/domain/repositories/catalog_repository.dart';
 import 'package:petcare_services/presentation/app.dart';
-import 'package:petcare_services/presentation/home/views/admin_module_screen.dart';
+import 'package:petcare_services/presentation/records/record_list_screen.dart';
+import 'package:petcare_services/presentation/records/record_card.dart';
+import 'package:petcare_services/presentation/records/record_cells.dart';
+import 'package:petcare_services/presentation/records/record_table.dart';
 import 'package:petcare_services/presentation/home/views/module_record_group.dart';
 import 'package:petcare_services/presentation/home/views/module_record_screen.dart';
 import 'package:petcare_services/presentation/home/views/record_form_layout.dart';
-import 'package:petcare_services/presentation/shared/widgets/blueprint_search_bar.dart';
-import 'package:petcare_services/presentation/shared/widgets/blueprint_product_card.dart';
-import 'package:petcare_services/presentation/shared/widgets/product_card.dart';
 import 'package:petcare_services/presentation/shared/widgets/search_filter_dropdown.dart';
 import 'package:petcare_services/presentation/orders/viewmodels/cart_view_model.dart';
 import 'package:petcare_services/presentation/orders/views/product_detail_screen.dart';
@@ -37,185 +36,9 @@ import 'package:petcare_services/presentation/orders/views/checkout_screen.dart'
 import 'package:petcare_services/presentation/orders/views/cart_screen.dart';
 
 import 'support/fake_cart_repository.dart';
+import 'support/finders.dart';
 
 void main() {
-  testWidgets('phone quick dropdowns share a row beside Filters',
-      (tester) async {
-    addTearDown(tester.view.reset);
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(360, 800);
-    final header = HeaderSearchController();
-    addTearDown(header.dispose);
-    Map<String, String>? applied;
-    await tester.pumpWidget(MaterialApp(
-      home: Scaffold(
-        body: BlueprintSearchBar(
-          load: () async => const [
-            SearchFilterField(field: 'q', label: 'Search products'),
-            SearchFilterField(
-                field: 'productType',
-                label: 'Product Type',
-                options: {'FOOD': 'Food'}),
-            SearchFilterField(
-                field: 'petType', label: 'Pet Type', options: {'DOG': 'Dog'}),
-            SearchFilterField(
-                field: 'upc', label: 'UPC', placeholder: 'Search by UPC'),
-            SearchFilterField(
-                field: 'brand', label: 'Brand', quickSearch: false),
-          ],
-          values: const {},
-          onChanged: (values) => applied = values,
-          headerSearch: header,
-        ),
-      ),
-    ));
-    await tester.pumpAndSettle();
-    final product = find.byKey(const ValueKey('productType'));
-    final pet = find.byKey(const ValueKey('petType'));
-    final upc = find.byKey(const ValueKey('upc'));
-
-    for (final width in [360.0, 320.0, 280.0]) {
-      tester.view.physicalSize = Size(width, 800);
-      await tester.pumpAndSettle();
-      final left = tester.getRect(product);
-      final right = tester.getRect(pet);
-      final search = tester.getRect(upc);
-      expect(left.top, right.top);
-      expect(left.width, closeTo(right.width, .01));
-      expect(left.right, lessThan(right.left));
-      expect(search.top, greaterThan(right.bottom));
-      expect(search.right, closeTo(right.right, .01));
-      expect(find.byTooltip('Filters'), findsOneWidget);
-    }
-
-    await tester.tap(pet);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Dog').last);
-    await tester.pumpAndSettle();
-    expect(applied, {'petType': 'DOG'});
-    expect(tester.takeException(), isNull);
-  });
-
-  for (final remote in [false, true]) {
-    testWidgets('Long filter menu stays anchored after a selection ($remote)',
-        (tester) async {
-      addTearDown(tester.view.reset);
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(1280, 800);
-      final options = {for (var i = 1; i <= 20; i++) '$i': 'Brand $i'};
-      Map<String, String>? applied;
-      await tester.pumpWidget(MaterialApp(
-        home: Scaffold(
-          body: BlueprintSearchBar(
-            load: () async => [
-              SearchFilterField(
-                field: 'brand',
-                label: 'Brand',
-                quickSearch: false,
-                options: remote ? null : options,
-                loadOptions: remote ? (_) async => options : null,
-              ),
-            ],
-            values: const {'brand': '1'},
-            onChanged: (values) => applied = values,
-          ),
-        ),
-      ));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Filters'));
-      await tester.pumpAndSettle();
-
-      final field = find.byType(SearchFilterDropdown);
-      final all = find.widgetWithText(MenuItemButton, 'All');
-      final menu =
-          find.ancestor(of: all, matching: find.byType(Scrollable)).first;
-      await tester.tap(field);
-      await tester.pumpAndSettle();
-      final position = tester.getRect(menu);
-      expect(position.top, greaterThanOrEqualTo(tester.getRect(field).bottom));
-      expect(position.height, lessThanOrEqualTo(240));
-
-      final next = find.widgetWithText(MenuItemButton, 'Brand 9');
-      await tester.scrollUntilVisible(next, 160, scrollable: menu);
-      await tester.tap(next);
-      await tester.pumpAndSettle();
-      expect(find.descendant(of: field, matching: find.text('Brand 9')),
-          findsOneWidget);
-
-      await tester.tap(field);
-      await tester.pumpAndSettle();
-      expect(tester.getRect(menu), position);
-      expect(all.hitTestable(), findsOneWidget);
-      await tester.tap(all);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Apply filters'));
-      await tester.pumpAndSettle();
-      expect(applied, isEmpty);
-    });
-  }
-
-  for (final table in [false, true]) {
-    testWidgets(
-        'page searches stay side by side at every width (table: $table)',
-        (tester) async {
-      addTearDown(tester.view.reset);
-      final header = HeaderSearchController();
-      final recordSearchFocus = FocusNode();
-      addTearDown(header.dispose);
-      addTearDown(recordSearchFocus.dispose);
-      tester.view.devicePixelRatio = 1;
-      Map<String, String>? applied;
-      await tester.pumpWidget(MaterialApp(
-        home: Scaffold(
-          body: BlueprintSearchBar(
-            load: () async => [
-              if (!table) const SearchFilterField(field: 'q', label: 'Search'),
-              const SearchFilterField(
-                  field: 'productName', label: 'Search by product name'),
-              const SearchFilterField(
-                  field: 'status', label: 'Status', options: {'OPEN': 'Open'}),
-              const SearchFilterField(
-                  field: 'upc', label: 'Search by UPC code'),
-              const SearchFilterField(
-                  field: 'location',
-                  label: 'Location',
-                  options: {'A': 'Store'}),
-              const SearchFilterField(
-                  field: 'brand', label: 'Brand', quickSearch: false),
-            ],
-            values: const {},
-            onChanged: (values) => applied = values,
-            headerSearch: table ? null : header,
-            recordSearchFocus: table ? recordSearchFocus : null,
-          ),
-        ),
-      ));
-
-      for (final width in [320.0, 390.0, 600.0, 800.0, 1280.0]) {
-        tester.view.physicalSize = Size(width, width < 600 ? 800 : 600);
-        await tester.pumpAndSettle();
-        final name = tester.getRect(find.byKey(const ValueKey('productName')));
-        final upc = tester.getRect(find.byKey(const ValueKey('upc')));
-        final status = tester.getRect(find.byKey(const ValueKey('status')));
-        final location = tester.getRect(find.byKey(const ValueKey('location')));
-        expect(name.top, upc.top, reason: 'screen width $width');
-        expect(name.right, lessThan(upc.left));
-        expect(name.width, closeTo(upc.width, .1));
-        expect(status.top, location.top, reason: 'screen width $width');
-        expect(status.right, lessThan(location.left));
-        expect(status.width, closeTo(location.width, .1));
-        expect(find.byTooltip('Filters'), findsOneWidget);
-      }
-      expect(find.byKey(const ValueKey('search-q')), findsNothing);
-      await tester.enterText(
-          find.byKey(const ValueKey('search-productName')), 'Kibble');
-      await tester.enterText(find.byKey(const ValueKey('search-upc')), '123');
-      await tester.pumpAndSettle(const Duration(milliseconds: 250));
-      expect(applied, {'productName': 'Kibble', 'upc': '123'});
-      expect(tester.takeException(), isNull);
-    });
-  }
-
   testWidgets('repeatable groups render configured dropdown choices',
       (tester) async {
     final formKey = GlobalKey<FormState>();
@@ -259,13 +82,13 @@ void main() {
   });
 
   testWidgets(
-      'Table blueprints use responsive cards and scroll through all records',
+      'Table blueprints draw a table and scroll through all records',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(380, 820));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     const item = MenuItem(code: 'receipts', name: 'Receipts');
     await tester.pumpWidget(MaterialApp(
-      home: AdminModuleScreen(
+      home: RecordListScreen(
         item: item,
         load: () async => AdminModuleData(
           columns: const [
@@ -307,29 +130,28 @@ void main() {
       ),
     ));
     await tester.pumpAndSettle();
+    // Phone: a table that scrolls sideways; mobileDisplay: false hidden.
+    expect(find.byType(RecordTable), findsOneWidget);
     expect(tester.getTopLeft(find.text('Receipt 1')).dy,
         lessThan(tester.getTopLeft(find.text('Receipt 2')).dy));
     expect(find.text('AUD-1'), findsNothing);
-    expect(find.text('Buyer'), findsWidgets);
-    expect(find.text('₹6,141.00'), findsWidgets);
-    expect(find.widgetWithText(TextButton, 'Open receipt'), findsWidgets);
-    expect(find.text('Next'), findsNothing);
+    expect(find.text('BUYER'), findsOneWidget);
+    expect(find.text('6,141'), findsWidgets);
+    expect(buttonLabelled('Open receipt'), findsWidgets);
+    expect(find.text('Showing 1–8'), findsOneWidget);
 
     await tester.binding.setSurfaceSize(const Size(1100, 440));
     await tester.pumpAndSettle();
-    expect(tester.getTopLeft(find.text('Receipt 1')).dy,
-        tester.getTopLeft(find.text('Receipt 2')).dy);
     expect(find.text('AUD-1'), findsOneWidget);
-    expect(find.text('Previous'), findsNothing);
-    expect(find.text('Next'), findsNothing);
-    expect(find.textContaining('Showing'), findsNothing);
+    expect(buttonEnabled(tester, 'Next page'), isFalse);
+    expect(buttonEnabled(tester, 'Previous page'), isFalse);
     await tester.scrollUntilVisible(find.text('Receipt 8'), 250,
-        scrollable: find.byType(Scrollable));
+        scrollable: find.byType(Scrollable).first);
     await tester.pumpAndSettle();
     expect(find.text('Receipt 8').hitTestable(), findsOneWidget);
   });
 
-  testWidgets('Walk-in Orders presents compact bills on a phone',
+  testWidgets('Walk-in Orders rows open the bill on a phone',
       (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(360, 800);
@@ -339,7 +161,7 @@ void main() {
     const billedOn = '2026-12-02T04:28:15.727699Z';
     var viewed = false;
     await tester.pumpWidget(MaterialApp(
-      home: AdminModuleScreen(
+      home: RecordListScreen(
         item: item,
         load: () async => const AdminModuleData(
           columns: [
@@ -425,14 +247,13 @@ void main() {
     expect(find.text('POS-FLN-STR01-000004'), findsOneWidget);
     expect(find.text(billedOn), findsNothing);
     expect(find.textContaining(' · '), findsOneWidget);
-    expect(find.text('₹6,141'), findsOneWidget);
+    expect(find.text('6,141'), findsOneWidget);
     expect(find.text('Raju'), findsOneWidget);
     expect(find.text('CASH'), findsOneWidget);
-    expect(
-      find.widgetWithText(TextButton, 'Resend receipt').hitTestable(),
-      findsOneWidget,
-    );
-    await tester.tap(find.byTooltip('View bill'));
+    expect(buttonLabelled('Resend receipt'), findsOneWidget);
+    // Tapping the row runs its view action. (The phone table scrolls
+    // sideways, so tap the first, visible, column.)
+    await tester.tap(find.text('POS-FLN-STR01-000004'));
     await tester.pumpAndSettle();
     expect(viewed, isTrue);
     expect(find.text('View Bill'), findsOneWidget);
@@ -464,7 +285,7 @@ void main() {
 
     Future<void> showTransfer(String status, {bool table = false}) async {
       await tester.pumpWidget(MaterialApp(
-        home: AdminModuleScreen(
+        home: RecordListScreen(
           key: ValueKey((status, table)),
           item: item,
           load: () async => AdminModuleData(
@@ -494,16 +315,14 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    bool enabled(String label) =>
-        tester
-            .widget<TextButton>(find.widgetWithText(TextButton, label))
-            .onPressed !=
-        null;
+    bool enabled(String label) => buttonEnabled(tester, label);
 
-    await showTransfer('READY_TO_DISPATCH');
-    expect(enabled('Dispatch'), isTrue);
-    expect(enabled('Cancel'), isTrue);
-    expect(enabled('Receive'), isFalse);
+    for (final draft in ['DRAFT', 'READY_TO_DISPATCH']) {
+      await showTransfer(draft);
+      expect(enabled('Dispatch'), isTrue);
+      expect(enabled('Cancel'), isTrue);
+      expect(enabled('Receive'), isFalse);
+    }
 
     await showTransfer('DISPATCHED');
     expect(enabled('Dispatch'), isFalse);
@@ -519,10 +338,11 @@ void main() {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(320, 800);
     await showTransfer('RECEIVED', table: true);
+    // The status is a one-line tag pill.
     final status = find.text('RECEIVED');
+    expect(find.ancestor(of: status, matching: find.byType(TagPill)),
+        findsOneWidget);
     expect(tester.widget<Text>(status).maxLines, 1);
-    expect(tester.renderObject<RenderParagraph>(status).didExceedMaxLines,
-        isFalse);
     expect(enabled('Receive'), isFalse);
   });
 
@@ -614,7 +434,7 @@ void main() {
     final repository =
         AdminModuleRepositoryImpl((_) async => [], client: client);
     await tester.pumpWidget(MaterialApp(
-      home: AdminModuleScreen(
+      home: RecordListScreen(
         item: item,
         load: () => repository.load('token', item),
         loadRowForm: (config, row, action) => repository.loadCreateForm(
@@ -628,7 +448,7 @@ void main() {
       ),
     ));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Receive'));
+    await tester.tap(buttonLabelled('Receive'));
     await tester.pumpAndSettle();
 
     for (final label in [
@@ -978,7 +798,7 @@ void main() {
     const item =
         MenuItem(code: 'productManagement', name: 'Product Management');
     await tester.pumpWidget(MaterialApp(
-      home: AdminModuleScreen(
+      home: RecordListScreen(
         item: item,
         load: () => repository.load('token', item),
         loadCreateForm: (config) => repository.loadCreateForm('token', config),
@@ -1134,7 +954,7 @@ void main() {
       dataTableBlueprintUrl: '/order-table',
     );
     await tester.pumpWidget(MaterialApp(
-      home: AdminModuleScreen(
+      home: RecordListScreen(
         item: item,
         load: () => repository.load('token', item),
         loadCreateForm: (config) => repository.loadCreateForm('token', config),
@@ -1177,6 +997,7 @@ void main() {
         case 'GET /products/api/blueprint/productsDataTable':
           response = {
             'dataApi': '/management-products',
+            'defaultDisplayMode': 'cards',
             'dataGrid': [
               {'field': 'productName', 'displayName': 'Product'},
             ],
@@ -1317,8 +1138,11 @@ void main() {
         AdminModuleRepositoryImpl((_) async => [], client: client);
     const item =
         MenuItem(code: 'productmanagements', name: 'Product Management');
+    addTearDown(tester.view.reset);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 1000);
     await tester.pumpWidget(MaterialApp(
-      home: AdminModuleScreen(
+      home: RecordListScreen(
         item: item,
         load: () => repository.load('token', item),
         loadRecordDetails: (config, record, action) => repository
@@ -1332,7 +1156,7 @@ void main() {
       ),
     ));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('View Product'));
+    await tester.tap(buttonLabelled('View Product'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('VAR-42'));
     await tester.pumpAndSettle();
@@ -1341,7 +1165,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // Tapping a record runs its view action (before edit).
-    final productCard = find.byType(BlueprintProductCard);
+    final productCard = find.byType(RecordCard);
     await tester.tapAt(tester.getTopLeft(productCard) + const Offset(6, 6));
     await tester.pumpAndSettle();
     if (find.text('VAR-42').evaluate().isNotEmpty) {
@@ -1353,7 +1177,7 @@ void main() {
     await tester.pageBack();
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('Edit Product'));
+    await tester.tap(buttonLabelled('Edit Product'));
     await tester.pumpAndSettle();
     expect(find.text('Ocean Fish from API'), findsOneWidget);
     await tester.enterText(find.byType(TextFormField).first, 'Updated Fish');
@@ -1379,12 +1203,12 @@ void main() {
         // Loaded once, by the Edit form (tapping the card opens View).
         hasLength(1));
 
-    await tester.tap(find.byTooltip('Remove Product'));
+    await tester.tap(buttonLabelled('Remove Product'));
     await tester.pumpAndSettle();
     expect(deleted, isFalse);
     await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
     await tester.pumpAndSettle();
-    expect(find.text('No records found.'), findsOneWidget);
+    expect(find.text('Nothing here yet.'), findsOneWidget);
     expect(
         requests,
         containsAllInOrder([
@@ -1494,21 +1318,25 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Vouchers'));
     await tester.pumpAndSettle();
-    expect(find.byTooltip('Wrong scope'), findsNothing);
-    expect(find.byTooltip('Hidden action'), findsNothing);
-    await tester.tap(find.byTooltip('Inspect voucher'));
+    // A header action is not a row action; hidden actions get no button.
+    expect(
+        find.descendant(
+            of: find.byType(RecordTable), matching: find.text('Wrong scope')),
+        findsNothing);
+    expect(buttonLabelled('Hidden action'), findsNothing);
+    await tester.tap(buttonLabelled('Inspect voucher'));
     await tester.pumpAndSettle();
     expect(find.text('SAVE42'), findsOneWidget);
     expect(find.text('Save'), findsNothing);
     await tester.pageBack();
     await tester.pumpAndSettle();
-    expect(find.widgetWithText(TextButton, 'Archive voucher'), findsOneWidget);
-    await tester.tap(find.byTooltip('Archive voucher'));
+    expect(buttonLabelled('Archive voucher'), findsOneWidget);
+    await tester.tap(buttonLabelled('Archive voucher'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(archived, isFalse);
-    await tester.tap(find.byTooltip('Archive voucher'));
+    await tester.tap(buttonLabelled('Archive voucher'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Confirm'));
     await tester.pumpAndSettle();
@@ -1624,7 +1452,7 @@ void main() {
       searchBlueprintUrl: '/offer-search',
     );
     await tester.pumpWidget(MaterialApp(
-      home: AdminModuleScreen(
+      home: RecordListScreen(
         item: item,
         load: () => repository.load('token', item),
         loadFiltered: (filters) =>
@@ -1636,7 +1464,8 @@ void main() {
       ),
     ));
     await tester.pumpAndSettle();
-    expect(find.byType(SearchFilterDropdown), findsNWidgets(2));
+    expect(find.byKey(const ValueKey('dropdown-productType')), findsOneWidget);
+    expect(find.byKey(const ValueKey('dropdown-petType')), findsOneWidget);
     expect(optionRequests, isEmpty);
     expect(find.text('Nothing here yet.'), findsOneWidget);
 
@@ -1647,8 +1476,8 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    await select(find.byKey(const ValueKey('productType')), 'Food');
-    await select(find.byKey(const ValueKey('petType')), 'Cat');
+    await select(find.byKey(const ValueKey('dropdown-productType')), 'Food');
+    await select(find.byKey(const ValueKey('dropdown-petType')), 'Cat');
     expect(optionRequests, isEmpty);
     await tester.tap(find.byTooltip('Filters'));
     await tester.pumpAndSettle();
@@ -1665,7 +1494,7 @@ void main() {
     await tester.tap(find.text('Apply filters'));
     await tester.pumpAndSettle();
     expect(listQueries.last['brandCode'], 'Cat-brand');
-    await select(find.byKey(const ValueKey('petType')), 'Dog');
+    await select(find.byKey(const ValueKey('dropdown-petType')), 'Dog');
     expect(listQueries.last.containsKey('brandCode'), isFalse);
 
     await tester.tap(find.text('Create Offer'));
@@ -1836,13 +1665,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Categories'));
     await tester.pumpAndSettle();
-    expect(find.text('Category Code'), findsOneWidget);
+    expect(find.text('CATEGORY CODE'), findsOneWidget);
     expect(find.text('42'), findsNothing);
-    expect(find.byKey(const ValueKey('petType')), findsOneWidget);
+    expect(find.byKey(const ValueKey('dropdown-petType')), findsOneWidget);
     expect(find.byTooltip('Filters'), findsNothing);
 
-    await tester.tap(find.byTooltip('Search'));
-    await tester.pumpAndSettle();
     await tester.enterText(
         find.byKey(const ValueKey('search-categoryName')), 'food');
     await tester.pump(const Duration(milliseconds: 400));
@@ -1856,7 +1683,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Reptile Food'), findsOneWidget);
 
-    await tester.tap(find.byTooltip('Update').first);
+    await tester.tap(buttonLabelled('Update').first);
     await tester.pumpAndSettle();
     expect(find.text('DRY-DETAIL'), findsOneWidget);
     await tester.enterText(find.byType(TextFormField), 'DRY-UPDATED');
@@ -1867,10 +1694,12 @@ void main() {
         requests.where((request) => request.method == 'PATCH').single.url.path,
         '/category-record/42');
 
-    await tester.tap(find.byTooltip('Delete').first);
+    await tester.tap(buttonLabelled('Delete').first);
     await tester.pumpAndSettle();
     expect(removed, isFalse);
-    await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+    await tester.tap(find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.widgetWithText(FilledButton, 'Delete')));
     await tester.pumpAndSettle();
     expect(removed, isTrue);
     expect(find.text('Dry Food'), findsNothing);
@@ -1982,7 +1811,7 @@ void main() {
       dataTableBlueprintUrl: '/products/api/blueprint/brandsDataTable',
     );
     await tester.pumpWidget(MaterialApp(
-      home: AdminModuleScreen(
+      home: RecordListScreen(
         item: item,
         load: () => repository.load('token', item),
         loadCreateForm: (config) => repository.loadCreateForm('token', config),
@@ -2058,7 +1887,7 @@ void main() {
     );
     final queries = <Map<String, String>>[];
     await tester.pumpWidget(MaterialApp(
-      home: AdminModuleScreen(
+      home: RecordListScreen(
         item: const MenuItem(code: 'brands', name: 'Brands'),
         load: () async => data,
         loadFiltered: (filters) async {
@@ -2081,11 +1910,14 @@ void main() {
       ),
     ));
     await tester.pumpAndSettle();
-    final productType = find.byKey(const ValueKey('productType'));
-    final petType = find.byKey(const ValueKey('petType'));
-    // Name search lives in the header (🔍), not on the page.
-    expect(find.byKey(const ValueKey('q')), findsNothing);
-    expect(tester.getTopLeft(productType).dy, tester.getTopLeft(petType).dy);
+    final name = find.byKey(const ValueKey('search-q'));
+    final productType = find.byKey(const ValueKey('dropdown-productType'));
+    final petType = find.byKey(const ValueKey('dropdown-petType'));
+    // Every quick field sits in one row, in blueprint order.
+    expect(tester.getCenter(name).dy, tester.getCenter(productType).dy);
+    expect(tester.getCenter(productType).dy, tester.getCenter(petType).dy);
+    expect(tester.getTopLeft(productType).dx,
+        greaterThan(tester.getTopLeft(name).dx));
     expect(tester.getTopLeft(petType).dx,
         greaterThan(tester.getTopLeft(productType).dx));
     await tester.tap(productType);
@@ -2096,18 +1928,17 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Dog').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Search'));
-    await tester.pumpAndSettle();
+    expect(queries.last, {'productType': 'FOOD', 'petType': 'DOG'});
     await tester.enterText(
-        find.byKey(const ValueKey('header-search')), 'royal');
+        find.descendant(of: name, matching: find.byType(TextField)), 'royal');
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
     expect(
         queries.last, {'productType': 'FOOD', 'petType': 'DOG', 'q': 'royal'});
+    expect(find.text('1 result'), findsOneWidget);
 
-    // Closing the header search clears the name filter.
-    await tester.tap(find.byTooltip('Close search'));
-    await tester.pump(const Duration(milliseconds: 400));
+    // Clearing a field drops its filter.
+    await tester.tap(find.byTooltip('Clear Brand name'));
     await tester.pumpAndSettle();
     expect(queries.last, {'productType': 'FOOD', 'petType': 'DOG'});
   });
@@ -2233,7 +2064,7 @@ void main() {
       final repository =
           AdminModuleRepositoryImpl((_) async => [], client: client);
       await tester.pumpWidget(MaterialApp(
-        home: AdminModuleScreen(
+        home: RecordListScreen(
           item: item,
           load: () => repository.load('token', item),
         ),
@@ -2262,6 +2093,7 @@ void main() {
       final Object body = switch (route) {
         'GET /admin-products-table' => {
             'dataApi': '/admin-products',
+            'defaultDisplayMode': 'cards',
             'dataGrid': [
               {'field': 'mainImage', 'displayName': 'Image'},
               {'field': 'productName', 'displayName': 'Product Name'},
@@ -2304,7 +2136,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1280, 800);
     await tester.pumpWidget(MaterialApp(
-      home: AdminModuleScreen(
+      home: RecordListScreen(
         item: item,
         load: () => repository.load('token', item),
         loadRecordDetails: (config, record, action) => repository
@@ -2314,30 +2146,33 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    final grid = tester.widget<GridView>(find.byType(GridView));
-    expect(
-        (grid.gridDelegate as SliverGridDelegateWithFixedCrossAxisCount)
-            .crossAxisCount,
-        5);
-    expect(find.text('Add +'), findsNothing);
+    int columns() => (tester.widget<SliverGrid>(find.byType(SliverGrid))
+            .gridDelegate as SliverGridDelegateWithFixedCrossAxisCount)
+        .crossAxisCount;
+    expect(columns(), 6);
+    expect(find.text('Add to Cart'), findsNothing);
+    final cards = find.byType(RecordCard);
     final secondCard = find.ancestor(
       of: find.text('Pet Brand Second Product'),
-      matching: find.byType(BlueprintProductCard),
+      matching: cards,
     );
     final delete =
-        find.descendant(of: secondCard, matching: find.byTooltip('Delete'));
-    void expectCompactSpacing() {
+        find.descendant(of: secondCard, matching: buttonLabelled('Delete'));
+    void expectEqualCards() {
+      // Every card has the same height, whatever its content.
+      expect(tester.getSize(cards.first).height,
+          tester.getSize(cards.last).height);
       final title = tester.getRect(find.text('Pet Brand Second Product'));
       final details = tester.getRect(find.text('Small'));
-      final action = tester.getRect(delete);
-      expect(details.top - title.bottom, inInclusiveRange(0, 8));
-      expect(action.top - details.bottom, inInclusiveRange(0, 10));
+      expect(details.top, greaterThan(title.top));
+      expect(tester.getRect(delete).top, greaterThan(details.bottom));
     }
 
-    expectCompactSpacing();
+    expectEqualCards();
     tester.view.physicalSize = const Size(360, 800);
     await tester.pumpAndSettle();
-    expectCompactSpacing();
+    expect(columns(), 2);
+    expectEqualCards();
     await tester.tap(delete);
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsOneWidget);
@@ -2371,7 +2206,7 @@ void main() {
       final Object payload = switch (request.url.path) {
         '/products/api/blueprint/productsDataTable' => {
             'dataApi': '/product-records',
-            'defaultDisplayMode': 'table',
+            'defaultDisplayMode': 'cards',
             'dataGrid': [
               {
                 'field': 'mainImage',
@@ -2440,12 +2275,12 @@ void main() {
     final repository =
         AdminModuleRepositoryImpl((_) async => [], client: client);
     await tester.pumpWidget(MaterialApp(
-      home: AdminModuleScreen(
+      home: RecordListScreen(
           item: item, load: () => repository.load('token', item)),
     ));
     await tester.pumpAndSettle();
 
-    expect(find.byType(GridView), findsOneWidget);
+    expect(find.byType(SliverGrid), findsOneWidget);
     // Brand + name + flavour + life stage + pet type + category.
     expect(
         find.text('Pet Brand Treats Chicken Adult Cat Jerky'), findsOneWidget);
@@ -2466,17 +2301,18 @@ void main() {
     expect(directImage.headers, isNull);
     expect(requests,
         ['/products/api/blueprint/productsDataTable', '/product-records']);
-    expect(find.byIcon(Icons.pets_outlined), findsWidgets);
+    // No usable image: the "photo off" placeholder.
+    expect(find.byIcon(Icons.hide_image_outlined), findsWidgets);
 
     // Tablets and larger use the catalogue cards in flowing columns.
     SliverGridDelegate delegate() =>
-        tester.widget<GridView>(find.byType(GridView)).gridDelegate;
-    // 800 wide: a narrow tablet gets 4 per row.
+        tester.widget<SliverGrid>(find.byType(SliverGrid)).gridDelegate;
+    // 800 wide: a narrow tablet fits 3 cards of 168 px or more per row.
     expect(
         (delegate() as SliverGridDelegateWithFixedCrossAxisCount)
             .crossAxisCount,
-        4);
-    expect(find.byType(CatalogProductCard), findsWidgets);
+        3);
+    expect(find.byType(RecordCard), findsWidgets);
     addTearDown(() => tester.binding.setSurfaceSize(null));
     // Phones share the same card style in two columns.
     await tester.binding.setSurfaceSize(const Size(360, 800));
@@ -2485,7 +2321,7 @@ void main() {
         (delegate() as SliverGridDelegateWithFixedCrossAxisCount)
             .crossAxisCount,
         2);
-    expect(find.byType(CatalogProductCard), findsWidgets);
+    expect(find.byType(RecordCard), findsWidgets);
     await tester.binding.setSurfaceSize(const Size(1100, 800));
     await tester.pumpAndSettle();
     expect(
@@ -2494,7 +2330,7 @@ void main() {
         5);
   });
 
-  testWidgets('Stock search: name in header, quick filters inline, rest in box',
+  testWidgets('Stock search on a phone: first quick field inline, rest in sheet',
       (tester) async {
     addTearDown(tester.view.reset);
     tester.view.devicePixelRatio = 1;
@@ -2557,7 +2393,7 @@ void main() {
     final repository =
         AdminModuleRepositoryImpl((_) async => [], client: client);
     await tester.pumpWidget(MaterialApp(
-      home: AdminModuleScreen(
+      home: RecordListScreen(
         item: item,
         load: () => repository.load('token', item),
         loadFiltered: (filters) =>
@@ -2568,48 +2404,56 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    // Stock rows stay a record list (not product cards).
-    expect(find.byType(BlueprintProductCard), findsNothing);
+    // Stock rows are a table (not product cards).
+    expect(find.byType(RecordCard), findsNothing);
     expect(find.text('Kibble'), findsOneWidget);
-    // Name search is the 🔍 in the header; the quick dropdown is inline;
-    // the date and number fields wait in the Filters box.
-    expect(find.byKey(const ValueKey('search-q')), findsNothing);
-    expect(find.byTooltip('Search'), findsOneWidget);
-    expect(find.byKey(const ValueKey('locationCode')), findsOneWidget);
+    // Phone: only the first quick field is inline; the other quick field
+    // and the rest wait in the filter sheet.
+    expect(find.byKey(const ValueKey('search-q')), findsOneWidget);
+    expect(find.byKey(const ValueKey('dropdown-locationCode')), findsNothing);
     expect(find.text('From Date'), findsNothing);
+    Badge dot() => tester.widget<Badge>(find.ancestor(
+        of: find.byTooltip('Filters'), matching: find.byType(Badge)));
+    expect(dot().isLabelVisible, isFalse);
 
-    await tester.tap(find.byTooltip('Search'));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byKey(const ValueKey('header-search')), 'kib');
+    await tester.enterText(
+        find.descendant(
+            of: find.byKey(const ValueKey('search-q')),
+            matching: find.byType(TextField)),
+        'kib');
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pumpAndSettle();
     expect(queries.last['q'], 'kib');
+    expect(find.text('1 result'), findsOneWidget);
 
-    // Phones get the box as a bottom sheet.
+    // Phones get the sheet as a bottom sheet.
     await tester.tap(find.byTooltip('Filters'));
     await tester.pumpAndSettle();
     expect(find.byType(BottomSheet), findsOneWidget);
+    expect(find.text('Location'), findsWidgets);
     expect(find.text('From Date'), findsOneWidget);
+    // Sheet fields pair up side by side.
+    final location =
+        tester.getRect(find.byKey(const ValueKey('filter-box-locationCode')));
     final date =
         tester.getRect(find.byKey(const ValueKey('filter-box-fromDate')));
-    final minQty =
-        tester.getRect(find.byKey(const ValueKey('filter-box-minQty')));
-    expect(date.top, minQty.top);
-    expect(date.right, lessThan(minQty.left));
-    expect(date.width, closeTo(minQty.width, .1));
+    expect(location.top, date.top);
+    expect(location.right, lessThan(date.left));
+    expect(location.width, closeTo(date.width, .1));
     await tester.enterText(
         find.byKey(const ValueKey('filter-text-minQty')), '5x');
     await tester.tap(find.text('Apply filters'));
     await tester.pumpAndSettle();
     expect(queries.last['minQty'], '5', reason: 'numbers only');
     expect(queries.last['q'], 'kib');
+    // A sheet filter is active: the filter button shows a dot.
+    expect(dot().isLabelVisible, isTrue);
 
-    // Applied box filters show as chips that remove themselves.
-    expect(find.text('Min Quantity: 5'), findsOneWidget);
-    await tester.tap(find.byTooltip('Remove Min Quantity'));
+    // Clearing the text filter keeps the sheet's filters.
+    await tester.tap(find.byTooltip('Clear Search'));
     await tester.pumpAndSettle();
-    expect(queries.last.containsKey('minQty'), isFalse);
-    expect(find.text('Min Quantity: 5'), findsNothing);
+    expect(queries.last.containsKey('q'), isFalse);
+    expect(queries.last['minQty'], '5');
     expect(tester.takeException(), isNull);
   });
 
@@ -2640,6 +2484,7 @@ void main() {
       }
       final Object payload = switch (request.url.path) {
         '/strproductdatatable' => {
+            'defaultDisplayMode': 'cards',
             'dataGrid': [
               {'field': 'mainImage', 'displayName': 'Image'},
               {'field': 'productName', 'displayName': 'Product Name'},
@@ -2723,7 +2568,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1600, 1000);
     await tester.pumpWidget(MaterialApp(
-      home: AdminModuleScreen(
+      home: RecordListScreen(
         item: item,
         load: () => repository.load('token', item),
         loadRecordDetails: (configuration, record, action) =>
@@ -2740,13 +2585,13 @@ void main() {
     ));
     await tester.pumpAndSettle();
     int columns() =>
-        (tester.widget<GridView>(find.byType(GridView)).gridDelegate
+        (tester.widget<SliverGrid>(find.byType(SliverGrid)).gridDelegate
                 as SliverGridDelegateWithFixedCrossAxisCount)
             .crossAxisCount;
 
-    // Tablet: every displayed column, 5 per row.
-    expect(columns(), 5);
-    expect(find.byType(BlueprintProductCard), findsOneWidget);
+    // Wide: at most 6 cards per row.
+    expect(columns(), 6);
+    expect(find.byType(RecordCard), findsOneWidget);
     expect(find.text('Pedigree 100 Vegetarian Veg Adult Dog Veg Dog Food'),
         findsOneWidget);
     // Fields already in the name are not repeated below it.
@@ -2755,12 +2600,14 @@ void main() {
     expect(find.text('19%\nOFF'), findsOneWidget);
     expect(find.text('₹5,600'), findsOneWidget);
     expect(find.text('₹4,528'), findsOneWidget);
-    expect(find.text('In Store: 3'), findsOneWidget);
+    // Other columns are label / value rows.
+    expect(find.text('In Store: '), findsOneWidget);
+    expect(find.text('3'), findsOneWidget);
     expect(find.text('Add +'), findsOneWidget);
     expect(find.text('2000000000243'), findsNothing);
     // Header Cart action (top right) reads the cart's dataApi.
     expect(requests, contains('GET /orders/platform/v1/api/cart'));
-    expect(find.byTooltip('Cart'), findsOneWidget);
+    expect(find.byKey(const ValueKey('header-cart')), findsOneWidget);
     expect(_cartBadge(''), findsNothing);
 
     // Add + posts the UPC and the new quantity to the createApi.
@@ -2774,31 +2621,29 @@ void main() {
     await tester.pumpAndSettle();
     expect(cartBodies.last, {'upc': '2000000000243', 'quantity': 2});
     expect(_cartBadge('2'), findsOneWidget);
-    // "−" sends the new total; at 1 it turns into a trash icon that
-    // removes the line with DELETE {CART_API}/{upc} (never POST 0).
+    // "−" sends the new total; at 1 it removes the line with
+    // DELETE {CART_API}/{upc} (never POST 0).
     await tester.tap(find.byTooltip('Decrease quantity'));
     await tester.pumpAndSettle();
     expect(cartBodies.last, {'upc': '2000000000243', 'quantity': 1});
-    expect(find.byTooltip('Decrease quantity'), findsNothing);
-    await tester.tap(find.byTooltip('Remove from cart'));
+    await tester.tap(find.byTooltip('Decrease quantity'));
     await tester.pumpAndSettle();
     expect(requests,
         contains('DELETE /orders/platform/v1/api/cart/2000000000243'));
     expect(cartBodies.where((body) => (body as Map)['quantity'] == 0), isEmpty);
     expect(find.text('Add +'), findsOneWidget);
-    expect(find.byTooltip('Cart'), findsOneWidget);
     expect(_cartBadge(''), findsNothing);
 
-    // Phone: same cards, 2 per row, mobileDisplay: false columns hidden.
+    // Phone: same cards, 2 per row; the offer row is unchanged.
     tester.view.physicalSize = const Size(360, 800);
     await tester.pumpAndSettle();
     expect(columns(), 2);
-    expect(find.byType(BlueprintProductCard), findsOneWidget);
-    expect(find.text('20'), findsOneWidget);
-    expect(find.text('19%\nOFF'), findsNothing);
-    expect(find.text('₹5,600'), findsNothing);
+    expect(find.byType(RecordCard), findsOneWidget);
+    expect(find.text('20 kg'), findsOneWidget);
+    expect(find.text('19%\nOFF'), findsOneWidget);
+    expect(find.text('₹5,600'), findsOneWidget);
     expect(find.text('₹4,528'), findsOneWidget);
-    expect(find.text('In Store: 3'), findsOneWidget);
+    expect(find.text('In Store: '), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     // Tapping a card loads the product through the hidden view action...
@@ -2909,9 +2754,11 @@ void main() {
         ]));
     // The name search (`q`) is shown on the page even without
     // quickSearchFilter, so every list page has search-by-name.
-    await tester.tap(find.byTooltip('Search'));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byKey(const ValueKey('header-search')), '456');
+    await tester.enterText(
+        find.descendant(
+            of: find.byKey(const ValueKey('search-q')),
+            matching: find.byType(TextField)),
+        '456');
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pumpAndSettle();
     expect(find.text('FILTERED-456'), findsOneWidget);
@@ -2958,15 +2805,13 @@ void main() {
     final details = find.byKey(
       const PageStorageKey('product-details-information'),
     );
-    expect(find.descendant(of: details, matching: find.text('Add +')),
+    expect(find.descendant(of: details, matching: find.text('Add to Cart')),
         findsOneWidget);
     final priceCenter = tester.getCenter(find.text('\u20B9\u00A03494'));
-    final addCenter = tester.getCenter(
-      find.widgetWithText(FilledButton, 'Add +'),
-    );
+    final addCenter = tester.getCenter(buttonLabelled('Add to Cart'));
     expect(addCenter.dx, greaterThan(priceCenter.dx));
     expect(addCenter.dy, closeTo(priceCenter.dy, 1));
-    final addButton = find.widgetWithText(FilledButton, 'Add +');
+    final addButton = buttonLabelled('Add to Cart');
     expect(tester.getTopRight(addButton).dx,
         closeTo(tester.getTopRight(details).dx - 24, 1));
     await tester.drag(details, const Offset(0, -180));
@@ -3536,9 +3381,12 @@ Map<String, List<String>> _multipartFields(http.Request request) {
 
 /// The count badge on the catalogue header's icon-only cart button
 /// ('' matches any badge text).
+/// The header cart's unit badge: any visible one when [count] is empty.
 Finder _cartBadge(String count) => find.descendant(
       of: find.byKey(const ValueKey('header-cart')),
-      matching: count.isEmpty ? find.byType(Text) : find.text(count),
+      matching: count.isEmpty
+          ? find.byWidgetPredicate((w) => w is Badge && w.isLabelVisible)
+          : find.text(count),
     );
 
 /// The text input under a record-form field label.

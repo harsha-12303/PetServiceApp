@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/network/api_config.dart';
 import '../../../domain/entities/models.dart';
-import '../../shared/widgets/product_cart_action.dart';
+import '../../records/cart_stepper.dart';
 import '../viewmodels/cart_view_model.dart';
 import 'checkout_screen.dart';
 
@@ -273,16 +273,13 @@ class _CartItemRow extends StatelessWidget {
         ]),
       ),
       const SizedBox(width: 10),
-      CartQuantityStepper(
+      CartStepper(
+        style: CartStepperStyle.cart,
         quantity: item.quantity,
         isUpdating: isUpdating,
         onIncrease: onIncrease,
         onDecrease: onDecrease,
         height: 44,
-        buttonWidth: 36,
-        countWidth: 38,
-        iconSize: 20,
-        fontSize: 18,
       ),
     ]);
   }

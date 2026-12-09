@@ -9,7 +9,7 @@ import 'package:petcare_services/data/repositories/admin_module_repository_impl.
 import 'package:petcare_services/data/repositories/catalog_repository_impl.dart';
 import 'package:petcare_services/domain/entities/models.dart';
 import 'package:petcare_services/domain/repositories/admin_module_repository.dart';
-import 'package:petcare_services/presentation/home/views/admin_module_screen.dart';
+import 'package:petcare_services/presentation/records/record_list_screen.dart';
 import 'package:petcare_services/presentation/orders/viewmodels/cart_view_model.dart';
 
 import 'support/fake_cart_repository.dart';
@@ -59,7 +59,7 @@ Future<void> _pumpProducts(WidgetTester tester,
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = const Size(1280, 900);
   await tester.pumpWidget(MaterialApp(
-    home: AdminModuleScreen(
+    home: RecordListScreen(
       item: item,
       load: () => repository.load('token', item),
       loadFiltered: (_) => repository.load('token', item),
@@ -75,7 +75,7 @@ Future<void> _pumpProducts(WidgetTester tester,
 }
 
 void main() {
-  testWidgets('product header shows search, barcode scanner, then cart icon',
+  testWidgets('products: inline search, barcode scanner and cart button',
       (tester) async {
     await _pumpProducts(tester, searchFields: const [
       SearchFilterField(field: 'q', label: 'Search'),
@@ -83,18 +83,21 @@ void main() {
           field: 'upc', label: 'UPC', placeholder: 'Search by UPC'),
     ]);
 
-    final search = find.byTooltip('Search');
+    // Search sits in the list panel, not the app bar.
+    final search = find.byKey(const ValueKey('search-q'));
     final scanner = find.byKey(const ValueKey('header-barcode-scanner'));
     final cart = find.byKey(const ValueKey('header-cart'));
     expect(search, findsOneWidget);
+    expect(find.descendant(of: find.byType(AppBar), matching: search),
+        findsNothing);
     expect(scanner, findsOneWidget);
     expect(cart, findsOneWidget);
-    expect(tester.getCenter(search).dx, lessThan(tester.getCenter(scanner).dx));
-    expect(tester.getCenter(scanner).dx, lessThan(tester.getCenter(cart).dx));
 
-    // Cart is icon-only: no "Cart" text label in the header.
-    expect(find.text('Cart'), findsNothing);
-    expect(find.byTooltip('Cart'), findsOneWidget);
+    // Wide: the cart is a header button with its label and unit badge.
+    expect(find.descendant(of: cart, matching: find.text('Cart')),
+        findsOneWidget);
+    expect(find.descendant(of: cart, matching: find.byType(Badge)),
+        findsOneWidget);
   });
 
   testWidgets('no barcode scanner when the search has no UPC filter',

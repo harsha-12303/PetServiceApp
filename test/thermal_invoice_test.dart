@@ -4,9 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:petcare_services/domain/entities/models.dart';
 import 'package:petcare_services/domain/repositories/admin_module_repository.dart';
-import 'package:petcare_services/presentation/home/views/admin_module_screen.dart';
+import 'package:petcare_services/presentation/records/record_list_screen.dart';
 import 'package:petcare_services/presentation/home/views/thermal_invoice_screen.dart';
 import 'package:petcare_services/presentation/home/views/thermal_printer.dart';
+
+import 'support/finders.dart';
 
 void main() {
   test('raster data packs black dots high-bit first, then cuts', () {
@@ -132,7 +134,7 @@ void main() {
     }, actions: []);
     final requested = <String?>[];
     await tester.pumpWidget(MaterialApp(
-        home: AdminModuleScreen(
+        home: RecordListScreen(
       item: item,
       load: () async => const AdminModuleData(
         configuration: config,
@@ -164,7 +166,7 @@ void main() {
       },
     )));
     await tester.pumpAndSettle();
-    final actions = find.widgetWithText(TextButton, 'Print Bill');
+    final actions = buttonLabelled('Print Bill');
     expect(actions, findsNWidgets(2));
     await tester.tap(actions.last);
     await tester.pumpAndSettle();

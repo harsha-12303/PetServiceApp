@@ -26,7 +26,7 @@ class SearchFilterDropdown extends StatelessWidget {
     final choices = {'': emptyLabel, ...options};
     final selected = choices.containsKey(value) ? value! : '';
     final enabled = onChanged != null;
-    final radius = BorderRadius.circular(14);
+    final radius = BorderRadius.circular(8);
     final height = math.min(240.0, MediaQuery.sizeOf(context).height * 0.36);
     return LayoutBuilder(builder: (context, constraints) {
       final width = constraints.maxWidth;

@@ -38,7 +38,7 @@ class PetCareApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final textTheme = GoogleFonts.dmSansTextTheme();
+    final textTheme = GoogleFonts.plusJakartaSansTextTheme();
     LoginScreen buildLoginScreen() => LoginScreen(
           viewModel: LoginViewModel(SignInUseCase(authRepository)),
           catalogRepository: catalogRepository,

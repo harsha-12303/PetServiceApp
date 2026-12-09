@@ -14,6 +14,7 @@ import '../../core/utils/value_format.dart';
 import '../../core/network/session_events.dart';
 import '../../domain/entities/models.dart';
 import '../../domain/repositories/admin_module_repository.dart';
+import '../../domain/selection_actions.dart';
 import '../mappers/product_image_paths.dart';
 import '../mappers/product_record_mapper.dart';
 import '../../domain/forms/form_rules.dart';
@@ -70,9 +71,9 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
       item = await _resolveMenuItem(bearerToken, item, parentCode);
     }
 
-    final blueprintUrl = item.isProductManagement
-        ? _productTableBlueprint
-        : _link(item.dataTableBlueprintUrl);
+    // The menu's table link decides; product management has a default.
+    final blueprintUrl = _link(item.dataTableBlueprintUrl) ??
+        (item.isProductManagement ? _productTableBlueprint : null);
     Map<String, dynamic> blueprint = {};
     if (blueprintUrl != null) {
       final payload = await _getBlueprint(bearerToken, blueprintUrl);
@@ -805,12 +806,23 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
       'status': 'Status',
       'id': 'Transfer ID',
     };
+    // The form's `detailFields` ([{field, displayName}]) decide what the
+    // details panel shows; a transfer receipt has a default list.
+    final detailSpec = blueprint['detailFields'] ?? formConfig['detailFields'];
+    final detailFields = detailSpec is List
+        ? {
+            for (final entry in detailSpec.whereType<Map>())
+              if (_link(entry['field']) case final field?)
+                field: _link(entry['displayName']) ?? field,
+          }
+        : isTransferReceipt
+            ? transferFields
+            : const <String, String>{};
     final details = {
-      if (isTransferReceipt)
-        for (final field in transferFields.entries)
-          if (initialRecord?[field.key] case final value?)
-            if (!inputs.any((input) => input.input.field == field.key))
-              field.value: value.toString(),
+      for (final field in detailFields.entries)
+        if (initialRecord?[field.key] case final value?)
+          if (!inputs.any((input) => input.input.field == field.key))
+            field.value: value.toString(),
     };
     if (inputs.isEmpty && groups.isEmpty && details.isEmpty) {
       throw const AppException('The form has no editable fields configured.');
@@ -864,12 +876,19 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
       fields: inputs,
       groups: groups,
       details: details,
-      detailsTitle: isTransferReceipt ? 'Transfer details' : 'Record details',
-      // Any file field, top level or in a group: multipart, create and edit.
+      detailsTitle: _link(blueprint['detailsTitle']) ??
+          _link(formConfig['detailsTitle']) ??
+          (isTransferReceipt ? 'Transfer details' : 'Record details'),
+      // Any file field, top level or in a group, needs multipart. Otherwise
+      // the form's `multipart` flag decides (product management: on).
       multipart: !displayOnly &&
-          (configuration.item.isProductManagement ||
-              inputs.any((field) => field.isFile) ||
-              groups.any((group) => group.fields.any((field) => field.isFile))),
+          (inputs.any((field) => field.isFile) ||
+              groups
+                  .any((group) => group.fields.any((field) => field.isFile)) ||
+              switch (blueprint['multipart'] ?? formConfig['multipart']) {
+                final bool flag => flag,
+                _ => configuration.item.isProductManagement,
+              }),
       deleteRow: displayOnly || deleteApi == null
           ? null
           : (row) async {
@@ -917,6 +936,9 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
     final fieldType = entry['fieldType']?.toString().trim().toLowerCase() ?? '';
     final input = await _loadSearchField(bearerToken, entry);
     final isFile = fieldType == 'fileupload';
+    final defaultHsn = optionalForCreate &&
+        input.field == 'hsnCode' &&
+        _link(validation['pattern']) == null;
     // Dropdown values may arrive as objects: use their dropdownCode.
     final raw = value is Map
         ? value[_link(entry['dropdownCode']) ?? 'code'] ??
@@ -945,18 +967,30 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
       maxFileBytes: fieldType == 'fileupload'
           ? _uploadLimit(validation['maxSize'])
           : null,
-      isPercentage: input.field == 'discountPercent',
+      // The rules decide; discountPercent is a percentage by default.
+      isPercentage: switch (validation['percentage']) {
+        final bool flag => flag,
+        _ => fieldType == 'percentage' || input.field == 'discountPercent',
+      },
       helperText: _link(entry['toolTip']) == input.label
           ? null
           : _link(entry['toolTip']),
       isRequired: !optionalForCreate &&
           (validation['mandatory'] == true || entry['required'] == true),
-      isProductCreateHsn: optionalForCreate && input.field == 'hsnCode',
+      // The rules' pattern; a product's HSN code on Create has a default.
+      pattern: _link(validation['pattern']) ??
+          (defaultHsn ? r'^\d{4}(?:\d{2}){0,2}$' : null),
+      patternMessage: _link(validation['patternMessage']) ??
+          (defaultHsn ? 'Enter a 4, 6, or 8 digit HSN code.' : null),
       initialValue:
           input.options == null || input.options!.containsKey(initialValue)
               ? initialValue
               : null,
-      minLength: int.tryParse(validation['minSize']?.toString() ?? ''),
+      // The default HSN pattern allows 4, 6 or 8 digits whatever the Edit
+      // form's minSize says.
+      minLength: defaultHsn
+          ? null
+          : int.tryParse(validation['minSize']?.toString() ?? ''),
       maxLength: int.tryParse(validation['maxSize']?.toString() ?? ''),
     );
   }
@@ -1167,6 +1201,41 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
         _checkWrite(response, 'run ${action.label}');
       },
     );
+  }
+
+  @override
+  Future<String> runSelectionAction(
+    String bearerToken,
+    AdminModuleConfiguration configuration,
+    AdminRowAction action,
+    List<Map<String, dynamic>> records,
+  ) async {
+    final method = selectionMethods[action.definition['method']];
+    final api = action.args.firstOrNull;
+    final uri = api == null ? null : _backendUri(api);
+    if (method == null || uri == null) {
+      throw AppException('${action.label} has no endpoint.');
+    }
+    final ids = [
+      for (final record in records) configuration.recordIdOf(record)
+    ];
+    if (ids.any((id) => id == null)) {
+      throw const AppException('A selected row has no id.');
+    }
+    final response =
+        await _request(bearerToken, uri, method: 'POST', jsonBody: {
+      // The backend takes numeric ids, like the web admin's Number(id).
+      method.bodyKey: [for (final id in ids) num.tryParse('$id') ?? id],
+    });
+    _checkWrite(response, 'run ${action.label}');
+    Object? reply;
+    try {
+      final raw = utf8.decode(response.bodyBytes, allowMalformed: true);
+      if (raw.trim().isNotEmpty) reply = jsonDecode(raw);
+    } on FormatException {
+      // No JSON reply: the summary counts nothing.
+    }
+    return method.summary(records.length, reply is Map ? reply : const {});
   }
 
   @override
