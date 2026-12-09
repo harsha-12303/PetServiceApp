@@ -9,7 +9,7 @@ import 'package:petcare_services/domain/entities/models.dart';
 import 'package:petcare_services/presentation/home/views/admin_module_screen.dart';
 
 void main() {
-  testWidgets('top-level blueprint actions show in the header and run',
+  testWidgets('top-level blueprint actions show as floating buttons and run',
       (tester) async {
     final writes = <http.Request>[];
     final client = MockClient((request) async {
@@ -68,14 +68,15 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    // Create stays the floating button; the others are header buttons.
-    expect(find.byType(FloatingActionButton), findsOneWidget);
-    expect(find.widgetWithText(TextButton, 'Bulk Upload'), findsOneWidget);
-    expect(find.widgetWithText(TextButton, 'Sync Stock'), findsOneWidget);
+    // Every action is a floating button (bottom right), none in the header.
+    expect(find.byType(FloatingActionButton), findsNWidgets(3));
+    expect(find.widgetWithText(FloatingActionButton, 'Create'), findsOneWidget);
+    expect(find.widgetWithText(FloatingActionButton, 'Bulk Upload'), findsOneWidget);
+    expect(find.widgetWithText(FloatingActionButton, 'Sync Stock'), findsOneWidget);
     expect(find.text('Hidden'), findsNothing);
 
     // A form action opens its blueprint form and saves to its createApi.
-    await tester.tap(find.widgetWithText(TextButton, 'Bulk Upload'));
+    await tester.tap(find.widgetWithText(FloatingActionButton, 'Bulk Upload'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextFormField), 'December');
     await tester.tap(find.text('Save'));
@@ -84,7 +85,7 @@ void main() {
     expect(jsonDecode(writes.single.body), {'batchName': 'December'});
 
     // An endpoint-only action is confirmed, then sent.
-    await tester.tap(find.widgetWithText(TextButton, 'Sync Stock'));
+    await tester.tap(find.widgetWithText(FloatingActionButton, 'Sync Stock'));
     await tester.pumpAndSettle();
     expect(find.text('Run this action?'), findsOneWidget);
     await tester.tap(find.text('Confirm'));

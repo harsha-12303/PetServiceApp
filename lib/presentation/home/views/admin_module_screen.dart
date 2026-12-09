@@ -473,7 +473,7 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
             : Text(widget.item.name),
         actions: _appBarActions(),
       ),
-      floatingActionButton: _createButton(),
+      floatingActionButton: _floatingButtons(),
       body: _canSearch
           ? Column(
               children: [
@@ -529,7 +529,7 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
           cell: _cell,
           textOf: (record, column) => _displayValue(record, column.field),
           actions: (record) => _recordActions(config, record),
-          hasCreateButton: _canCreate && config.createAction != null,
+          bottomPadding: _floatingButtonsPadding(config),
           onOpen: _openAction(config, data.records) == null
               ? null
               : (record) => _openRecord(config, record),
@@ -557,6 +557,7 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
         records: data.records,
         textOf: (record, column) => _displayValue(record, column.field),
         actions: actions,
+        bottomPadding: _floatingButtonsPadding(data.configuration),
       );
     }
     final config = data.configuration;
@@ -566,6 +567,7 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
       cell: _cell,
       textOf: (record, column) => _displayValue(record, column.field),
       actions: actions,
+      bottomPadding: _floatingButtonsPadding(config),
       onOpen: config == null || _openAction(config, data.records) == null
           ? null
           : (record) => _openRecord(config, record),
@@ -605,7 +607,7 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
           .where((column) => isWide || column.showOnMobile)
           .toList(growable: false);
       return ProductGrid(
-        bottomPadding: _canCreate ? 96 : null,
+        bottomPadding: _floatingButtonsPadding(config),
         catalogLayout: true,
         catalogOnPhones: true,
         catalogExtent: (width) =>
@@ -767,15 +769,6 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
         ),
         const SizedBox(width: 4),
       ],
-      FutureBuilder<AdminModuleData>(
-        future: _data,
-        builder: (context, snapshot) {
-          final config = snapshot.data?.configuration ?? _configuration;
-          return config == null
-              ? const SizedBox.shrink()
-              : _headerActionButtons(config);
-        },
-      ),
     ];
   }
 
@@ -808,49 +801,6 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
         widget.runRowAction != null;
   }
 
-  Widget _headerActionButtons(AdminModuleConfiguration config) {
-    final actions = _headerActions(config);
-    if (actions.isEmpty) return const SizedBox.shrink();
-    if (actions.length > 2) {
-      return PopupMenuButton<AdminRowAction>(
-        key: const ValueKey('header-actions'),
-        tooltip: 'More actions',
-        enabled: !_runningAction,
-        onSelected: (action) => _runHeaderAction(config, action),
-        itemBuilder: (_) => [
-          for (final action in actions)
-            PopupMenuItem(
-              value: action,
-              enabled: _canRunHeaderAction(action),
-              child: Text(action.label),
-            ),
-        ],
-      );
-    }
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (final action in actions)
-          if (iconForName(action.definition['iconName']?.toString())
-              case final icon?)
-            IconButton(
-              tooltip: action.label,
-              icon: Icon(icon),
-              onPressed: _runningAction || !_canRunHeaderAction(action)
-                  ? null
-                  : () => _runHeaderAction(config, action),
-            )
-          else
-            TextButton(
-              onPressed: _runningAction || !_canRunHeaderAction(action)
-                  ? null
-                  : () => _runHeaderAction(config, action),
-              child: Text(action.label),
-            ),
-      ],
-    );
-  }
-
   /// Runs a top-level action like a row action, without a record: its form
   /// (`blueprintApi`), its data (a GET `dataApi`), or a confirmed write.
   Future<void> _runHeaderAction(
@@ -881,41 +831,88 @@ class _AdminModuleScreenState extends State<AdminModuleScreen> {
   bool get _canCreate =>
       widget.loadCreateForm != null && widget.createRecord != null;
 
-  /// Compact floating "+ Create …" button (bottom right) for the page's
-  /// create action, once its blueprint says there is one.
-  Widget? _createButton() => !_canCreate
-      ? null
-      : FutureBuilder<AdminModuleData>(
-          future: _data,
-          builder: (context, snapshot) {
-            final configuration = snapshot.data?.configuration;
-            final action = configuration?.createAction;
-            if (configuration == null ||
-                action == null ||
-                action['display'] == false ||
-                blueprintLinkOf(action) == null) {
-              return const SizedBox.shrink();
-            }
-            // The icon already shows "+", so drop one from the label.
-            final label = (action['displayName']?.toString() ?? 'Create')
-                .replaceFirst(RegExp(r'^\s*\+\s*'), '');
-            return FloatingActionButton.extended(
-              heroTag: null,
-              onPressed: () => _openCreate(configuration),
-              backgroundColor: AppColors.primary,
-              foregroundColor: AppColors.onPrimary,
-              elevation: 3,
-              extendedPadding: const EdgeInsets.symmetric(horizontal: 16),
-              extendedIconLabelSpacing: 6,
-              extendedTextStyle: const TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w700,
+  /// The page's create action, when it can be shown and opened.
+  Map<String, dynamic>? _visibleCreateAction(
+      AdminModuleConfiguration? config) {
+    final action = config?.createAction;
+    return !_canCreate ||
+            action == null ||
+            action['display'] == false ||
+            blueprintLinkOf(action) == null
+        ? null
+        : action;
+  }
+
+  /// Room the lists leave at the bottom so the floating buttons never
+  /// cover the last record; null when there are no buttons.
+  double? _floatingButtonsPadding(AdminModuleConfiguration? config) {
+    final count = (config == null ? 0 : _headerActions(config).length) +
+        (_visibleCreateAction(config) == null ? 0 : 1);
+    return count == 0 ? null : count * 66.0 + 30;
+  }
+
+  /// Every top-level blueprint action as a compact floating button, stacked
+  /// in the bottom right with "+ Create …" at the bottom. New blueprint
+  /// actions show up here automatically.
+  Widget _floatingButtons() => FutureBuilder<AdminModuleData>(
+        future: _data,
+        builder: (context, snapshot) {
+          final config = snapshot.data?.configuration ?? _configuration;
+          if (config == null) return const SizedBox.shrink();
+          final create = _visibleCreateAction(config);
+          final buttons = [
+            for (final action in _headerActions(config))
+              _floatingButton(
+                label: action.label,
+                icon: iconForName(action.definition['iconName']?.toString()),
+                onPressed: _runningAction || !_canRunHeaderAction(action)
+                    ? null
+                    : () => _runHeaderAction(config, action),
               ),
-              icon: const Icon(Icons.add_rounded, size: 20),
-              label: Text(label),
-            );
-          },
-        );
+            if (create != null)
+              _floatingButton(
+                // The icon already shows "+", so drop one from the label.
+                label: (create['displayName']?.toString() ?? 'Create')
+                    .replaceFirst(RegExp(r'^\s*\+\s*'), ''),
+                icon: Icons.add_rounded,
+                onPressed: () => _openCreate(config),
+              ),
+          ];
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              for (final (index, button) in buttons.indexed) ...[
+                if (index > 0) const SizedBox(height: 10),
+                button,
+              ],
+            ],
+          );
+        },
+      );
+
+  Widget _floatingButton({
+    required String label,
+    required IconData? icon,
+    required VoidCallback? onPressed,
+  }) =>
+      FloatingActionButton.extended(
+        heroTag: null,
+        onPressed: onPressed,
+        backgroundColor: onPressed == null
+            ? AppColors.primary.withValues(alpha: 0.5)
+            : AppColors.primary,
+        foregroundColor: AppColors.onPrimary,
+        elevation: 3,
+        extendedPadding: const EdgeInsets.symmetric(horizontal: 16),
+        extendedIconLabelSpacing: 6,
+        extendedTextStyle: const TextStyle(
+          fontSize: 14,
+          fontWeight: FontWeight.w700,
+        ),
+        icon: icon == null ? null : Icon(icon, size: 20),
+        label: Text(label),
+      );
 
   Future<AdminModuleData> _loadRecords() => _remember(
         widget.loadPage?.call(_filters, _configuration) ??

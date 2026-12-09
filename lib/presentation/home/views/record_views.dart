@@ -19,12 +19,16 @@ class WalkInOrderList extends StatelessWidget {
     required this.records,
     required this.textOf,
     required this.actions,
+    this.bottomPadding,
   });
 
   final List<AdminModuleColumn> columns;
   final List<Map<String, dynamic>> records;
   final RecordTextOf textOf;
   final Widget Function(Map<String, dynamic> record) actions;
+
+  /// Room left below the list for floating buttons.
+  final double? bottomPadding;
 
   AdminModuleColumn? _column(Set<String> names) => columns
       .where((column) => [column.field.split('.').last, column.label].any(
@@ -66,7 +70,7 @@ class WalkInOrderList extends StatelessWidget {
         .toList(growable: false);
     return ListView.separated(
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+      padding: EdgeInsets.fromLTRB(16, 8, 16, bottomPadding ?? 24),
       itemCount: records.length,
       separatorBuilder: (_, __) => const SizedBox(height: 10),
       itemBuilder: (context, index) {
@@ -172,6 +176,7 @@ class RecordCardList extends StatelessWidget {
     required this.textOf,
     required this.actions,
     this.onOpen,
+    this.bottomPadding,
   });
 
   final List<AdminModuleColumn> columns;
@@ -179,6 +184,9 @@ class RecordCardList extends StatelessWidget {
   final RecordCellBuilder cell;
   final RecordTextOf textOf;
   final Widget Function(Map<String, dynamic> record) actions;
+
+  /// Room left below the list for floating buttons.
+  final double? bottomPadding;
 
   /// Tapping a card (its view, else its edit action).
   final ValueChanged<Map<String, dynamic>>? onOpen;
@@ -191,7 +199,7 @@ class RecordCardList extends StatelessWidget {
     final details = textColumns.skip(1).toList();
     return ListView.builder(
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+      padding: EdgeInsets.fromLTRB(16, 12, 16, bottomPadding ?? 96),
       itemCount: records.length,
       itemBuilder: (context, index) {
         final record = records[index];
@@ -292,7 +300,7 @@ class BlueprintRecordCards extends StatefulWidget {
     required this.cell,
     required this.textOf,
     required this.actions,
-    required this.hasCreateButton,
+    this.bottomPadding,
     this.onOpen,
   });
 
@@ -301,7 +309,9 @@ class BlueprintRecordCards extends StatefulWidget {
   final RecordCellBuilder cell;
   final RecordTextOf textOf;
   final List<Widget> Function(Map<String, dynamic> record) actions;
-  final bool hasCreateButton;
+
+  /// Room left below the list for floating buttons.
+  final double? bottomPadding;
   final ValueChanged<Map<String, dynamic>>? onOpen;
 
   @override
@@ -339,7 +349,7 @@ class _BlueprintRecordCardsState extends State<BlueprintRecordCards> {
               16,
               12,
               16,
-              (widget.hasCreateButton ? 88.0 : 16.0) +
+              (widget.bottomPadding ?? 16.0) +
                   MediaQuery.paddingOf(context).bottom,
             ),
             itemCount: (records.length + columns - 1) ~/ columns,
