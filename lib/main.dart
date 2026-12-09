@@ -1,4 +1,7 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:google_fonts/google_fonts.dart';
 
 import 'data/datasources/auth_remote_data_source.dart';
 import 'data/datasources/catalog_remote_data_source.dart';
@@ -14,6 +17,12 @@ import 'presentation/app.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // The app font ships in assets/google_fonts: never download it.
+  GoogleFonts.config.allowRuntimeFetching = false;
+  LicenseRegistry.addLicense(() async* {
+    final license = await rootBundle.loadString('assets/google_fonts/OFL.txt');
+    yield LicenseEntryWithLineBreaks(['google_fonts'], license);
+  });
   final sessionCache = SessionLocalDataSource();
   var cachedSession = await sessionCache.read();
   final authRepository = AuthRepositoryImpl(AuthRemoteDataSource());
