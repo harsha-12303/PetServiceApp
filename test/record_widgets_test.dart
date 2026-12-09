@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:petcare_services/core/errors/app_exception.dart';
 import 'package:petcare_services/domain/entities/models.dart';
 import 'package:petcare_services/domain/repositories/admin_module_repository.dart';
+import 'package:petcare_services/presentation/records/action_menu.dart';
 import 'package:petcare_services/presentation/records/cart_stepper.dart';
 import 'package:petcare_services/presentation/records/quick_search_bar.dart';
 import 'package:petcare_services/presentation/records/record_card.dart';
@@ -521,5 +522,39 @@ void main() {
       // Without defaultDisplayMode the list is a table.
       expect(find.byType(RecordTable), findsOneWidget);
     });
+  });
+
+  testWidgets('ActionMenu opens, explains disabled items, runs enabled ones',
+      (tester) async {
+    final ran = <String>[];
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        appBar: AppBar(actions: [
+          ActionMenu(entries: [
+            ActionMenuEntry(
+                label: 'Upload File',
+                icon: Icons.upload_rounded,
+                onTap: () => ran.add('upload')),
+            ActionMenuEntry(
+                label: 'Approve',
+                icon: Icons.check_rounded,
+                enabled: false,
+                hint: 'Select rows first',
+                onTap: () => ran.add('approve')),
+          ]),
+        ]),
+      ),
+    ));
+    expect(find.text('Upload File'), findsNothing);
+    await tester.tap(find.byTooltip('More actions'));
+    await tester.pumpAndSettle();
+    expect(find.text('Select rows first'), findsOneWidget);
+    await tester.tap(find.text('Approve'));
+    await tester.pumpAndSettle();
+    expect(ran, isEmpty);
+    await tester.tap(find.text('Upload File'));
+    await tester.pumpAndSettle();
+    expect(ran, ['upload']);
+    expect(find.text('Upload File'), findsNothing); // closed
   });
 }
