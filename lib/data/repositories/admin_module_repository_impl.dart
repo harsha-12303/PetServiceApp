@@ -14,6 +14,7 @@ import '../../core/utils/value_format.dart';
 import '../../core/network/session_events.dart';
 import '../../domain/entities/models.dart';
 import '../../domain/repositories/admin_module_repository.dart';
+import '../../domain/selection_actions.dart';
 import '../mappers/product_image_paths.dart';
 import '../mappers/product_record_mapper.dart';
 import '../../domain/forms/form_rules.dart';
@@ -1200,6 +1201,41 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
         _checkWrite(response, 'run ${action.label}');
       },
     );
+  }
+
+  @override
+  Future<String> runSelectionAction(
+    String bearerToken,
+    AdminModuleConfiguration configuration,
+    AdminRowAction action,
+    List<Map<String, dynamic>> records,
+  ) async {
+    final method = selectionMethods[action.definition['method']];
+    final api = action.args.firstOrNull;
+    final uri = api == null ? null : _backendUri(api);
+    if (method == null || uri == null) {
+      throw AppException('${action.label} has no endpoint.');
+    }
+    final ids = [
+      for (final record in records) configuration.recordIdOf(record)
+    ];
+    if (ids.any((id) => id == null)) {
+      throw const AppException('A selected row has no id.');
+    }
+    final response =
+        await _request(bearerToken, uri, method: 'POST', jsonBody: {
+      // The backend takes numeric ids, like the web admin's Number(id).
+      method.bodyKey: [for (final id in ids) num.tryParse('$id') ?? id],
+    });
+    _checkWrite(response, 'run ${action.label}');
+    Object? reply;
+    try {
+      final raw = utf8.decode(response.bodyBytes, allowMalformed: true);
+      if (raw.trim().isNotEmpty) reply = jsonDecode(raw);
+    } on FormatException {
+      // No JSON reply: the summary counts nothing.
+    }
+    return method.summary(records.length, reply is Map ? reply : const {});
   }
 
   @override

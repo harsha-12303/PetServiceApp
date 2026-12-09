@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../../core/constants/app_colors.dart';
+import '../../../core/theme/app_tokens.dart';
 import '../../../domain/repositories/admin_module_repository.dart';
 
 /// The look shared by every search control (inline quick filters and the
@@ -16,7 +16,7 @@ InputDecoration searchFieldDecoration({
 }) {
   OutlineInputBorder border(Color color, [double width = 1]) =>
       OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(Radii.md),
         borderSide: BorderSide(color: color, width: width),
       );
   return InputDecoration(
@@ -25,20 +25,18 @@ InputDecoration searchFieldDecoration({
     hintText: hint,
     filled: true,
     fillColor: Colors.white,
-    labelStyle: const TextStyle(
-        color: AppColors.textMuted, fontWeight: FontWeight.w600),
+    labelStyle: const TextStyle(color: Gray.g6, fontWeight: FontWeight.w500),
     floatingLabelStyle:
-        const TextStyle(color: AppColors.primary, fontWeight: FontWeight.w700),
-    hintStyle: TextStyle(color: AppColors.text.withValues(alpha: 0.45)),
-    prefixIcon:
-        icon == null ? null : Icon(icon, size: 20, color: AppColors.primary),
-    prefixIconConstraints: const BoxConstraints(minWidth: 42, minHeight: 40),
+        const TextStyle(color: Brand.c600, fontWeight: FontWeight.w600),
+    hintStyle: const TextStyle(color: Gray.g5, fontWeight: FontWeight.w400),
+    prefixIcon: icon == null ? null : Icon(icon, size: 18, color: Gray.g6),
+    prefixIconConstraints: const BoxConstraints(minWidth: 38, minHeight: 40),
     suffixIcon: suffix,
-    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-    border: border(AppColors.border),
-    enabledBorder: border(AppColors.border),
-    focusedBorder: border(AppColors.primary, 1.6),
-    disabledBorder: border(AppColors.border.withValues(alpha: 0.5)),
+    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+    border: border(Gray.g3),
+    enabledBorder: border(Gray.g3),
+    focusedBorder: border(Brand.c600, 1.5),
+    disabledBorder: border(Gray.g2),
   );
 }
 
@@ -99,7 +97,7 @@ class SearchDateField extends StatelessWidget {
   Widget build(BuildContext context) {
     final current = value?.trim().isNotEmpty == true ? value : null;
     return InkWell(
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: BorderRadius.circular(Radii.md),
       onTap: () async {
         final now = DateTime.now();
         final picked = await showDatePicker(

@@ -5,7 +5,7 @@ import '../../../core/network/api_config.dart';
 import '../../../domain/entities/models.dart';
 import '../../../domain/repositories/catalog_repository.dart';
 import '../../../domain/usecases/get_product_detail_use_case.dart';
-import '../../shared/widgets/product_cart_action.dart';
+import '../../records/cart_stepper.dart';
 import '../viewmodels/cart_view_model.dart';
 import '../viewmodels/product_detail_view_model.dart';
 import 'cart_screen.dart';
@@ -398,47 +398,15 @@ class _StickyCartAction extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (quantity < 1) {
-      return SizedBox(
-        height: 52,
-        width: double.infinity,
-        child: FilledButton(
-          style: FilledButton.styleFrom(
-            shape:
-                RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-            textStyle:
-                const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-          ),
-          onPressed: isUpdating ? null : onAdd,
-          child: isUpdating
-              ? const SizedBox.square(
-                  dimension: 20,
-                  child: CircularProgressIndicator(
-                      strokeWidth: 2, color: AppColors.primary),
-                )
-              : const Text('Add +'),
-        ),
-      );
-    }
-    return Container(
+    return CartStepper(
+      style: CartStepperStyle.details,
+      quantity: quantity,
+      isUpdating: isUpdating,
+      onAdd: onAdd,
+      onIncrease: onIncrease,
+      onDecrease: onDecrease,
       height: 52,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: AppColors.primary,
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: CartQuantityStepper(
-        quantity: quantity,
-        isUpdating: isUpdating,
-        onIncrease: onIncrease,
-        onDecrease: onDecrease,
-        height: 52,
-        buttonWidth: 48,
-        countWidth: 42,
-        iconSize: 24,
-        fontSize: 17,
-        radius: 14,
-      ),
+      fullWidth: true,
     );
   }
 }

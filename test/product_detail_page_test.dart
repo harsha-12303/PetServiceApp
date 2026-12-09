@@ -121,7 +121,7 @@ void main() {
     expect(find.text('₹ 1200'), findsWidgets);
     expect(find.text('25% off'), findsWidgets);
 
-    await tester.tap(find.text('Add +'));
+    await tester.tap(find.text('Add to Cart'));
     await tester.pumpAndSettle();
     // The pack's variant id identifies the line, not its UPC.
     expect(catalog.cart.requests, contains('POST variantId:VAR-3KG 1'));

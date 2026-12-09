@@ -10,7 +10,7 @@ import '../../../core/utils/currency_format.dart';
 import '../../../domain/entities/models.dart';
 import '../../../domain/repositories/cart_repository.dart';
 import '../../home/views/thermal_invoice_screen.dart';
-import '../../shared/widgets/product_cart_action.dart';
+import '../../records/cart_stepper.dart';
 import '../viewmodels/cart_view_model.dart';
 import 'upi_payment_screen.dart';
 
@@ -464,17 +464,13 @@ class _OrderItem extends StatelessWidget {
                   const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
         ]),
       ),
-      CartQuantityStepper(
+      CartStepper(
+        style: CartStepperStyle.cart,
         quantity: item.quantity,
         isUpdating: isUpdating,
         onIncrease: onIncrease,
         onDecrease: onDecrease,
         height: 28,
-        buttonWidth: 25,
-        countWidth: 22,
-        iconSize: 14,
-        fontSize: 11,
-        radius: 4,
       ),
     ]);
   }

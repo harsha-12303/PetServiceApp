@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import '../entities/models.dart';
+import '../selection_actions.dart';
 
 abstract class AdminModuleRepository {
   Future<List<MenuItem>> loadMenu(String bearerToken);
@@ -67,6 +68,15 @@ abstract class AdminModuleRepository {
     AdminModuleConfiguration configuration,
     Map<String, dynamic> record,
     AdminRowAction action,
+  );
+
+  /// Runs a header [AdminRowAction.isSelectionAction] on the checked
+  /// [records]; returns the reply's one-line summary.
+  Future<String> runSelectionAction(
+    String bearerToken,
+    AdminModuleConfiguration configuration,
+    AdminRowAction action,
+    List<Map<String, dynamic>> records,
   );
 }
 
@@ -340,6 +350,19 @@ class AdminRowAction {
   bool get isEdit => name == 'edit' || name == 'update';
   String? get blueprintApi => blueprintLinkOf(definition);
 
+  /// `actionType: "javascript"` with a known `method`: a header action run
+  /// on the checked rows (see [selectionMethods]).
+  bool get isSelectionAction =>
+      _entry('actionType')?.toLowerCase() == 'javascript' &&
+      selectionMethods.containsKey(_entry('method'));
+
+  /// The blueprint's `args`, e.g. a selection action's endpoint.
+  List<String> get args => [
+        if (definition['args'] case final List args)
+          for (final arg in args)
+            if (arg is String && arg.trim().isNotEmpty) arg.trim(),
+      ];
+
   /// The action's `dataApi` (a view's detail URL, a delete's record URL…).
   String? get dataApi => _entry('dataApi');
 
@@ -430,13 +453,15 @@ class AdminModuleConfiguration {
         createApi: createApi,
       );
 
-  /// `defaultDisplayMode`: "table" (a list) or "cards" (a card grid).
-  String get defaultDisplayMode =>
-      blueprint['defaultDisplayMode']?.toString().trim().toLowerCase() ??
-      'cards';
+  /// `defaultDisplayMode`: "table" (the default) or "cards" (a card grid).
+  String get defaultDisplayMode {
+    final mode = blueprint['defaultDisplayMode']?.toString().trim();
+    return mode == null || mode.isEmpty ? 'table' : mode.toLowerCase();
+  }
 
   /// The modes the user may switch between, as (label, value), when
-  /// `enableMultipleDisplayModes` is true; empty otherwise.
+  /// `enableMultipleDisplayModes` is true and `availableDisplayModes` lists
+  /// two or more; empty otherwise.
   List<(String, String)> get displayModes {
     if (blueprintFlag(blueprint['enableMultipleDisplayModes']) != true) {
       return const [];
@@ -453,9 +478,7 @@ class AdminModuleConfiguration {
           else if (mode is String && mode.trim().isNotEmpty)
             (mode.trim(), mode.trim().toLowerCase()),
     ];
-    return modes.isNotEmpty
-        ? modes
-        : const [('Cards', 'cards'), ('Table', 'table')];
+    return modes.length >= 2 ? modes : const [];
   }
 
   Map<String, dynamic>? action(String name) => actions
@@ -603,6 +626,14 @@ class AdminModuleConfiguration {
       return Uri.encodeComponent(value.toString());
     });
     return missingValue ? null : resolved;
+  }
+
+  /// The row's id: `record[mappings.recordId]`, else `id`.
+  Object? recordIdOf(Map<String, dynamic> record) {
+    final mappings = blueprint['mappings'];
+    final field = mappings is Map ? mappings['recordId'] : null;
+    return (field is String ? recordValue(record, field) : null) ??
+        record['id'];
   }
 
   Object? recordValue(Map<String, dynamic> record, String field) {
@@ -848,22 +879,6 @@ class AdminModuleColumn {
 
   /// The blueprint's `mobileDisplay`: true, false, or null when not set.
   final bool? mobileDisplay;
-}
-
-/// How many columns a phone shows when the blueprint marks none.
-const phoneColumnFallback = 6;
-
-/// The columns a phone shows: those with `mobileDisplay: true`; when none
-/// is marked, the first few that are not `mobileDisplay: false`.
-List<AdminModuleColumn> phoneColumns(List<AdminModuleColumn> columns) {
-  bool? flag(AdminModuleColumn column) =>
-      column.mobileDisplay ?? (column.showOnMobile ? null : false);
-  final marked = columns.where((column) => flag(column) == true);
-  if (marked.isNotEmpty) return marked.toList(growable: false);
-  return columns
-      .where((column) => flag(column) != false)
-      .take(phoneColumnFallback)
-      .toList(growable: false);
 }
 
 bool? blueprintFlag(Object? value) => switch (value) {

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../constants/app_colors.dart';
+import 'app_tokens.dart';
 
 abstract final class AppTheme {
   static ThemeData light(TextTheme fonts) {
@@ -23,6 +24,7 @@ abstract final class AppTheme {
 
     return ThemeData(
       useMaterial3: true,
+      extensions: const [AppTokens()],
       scaffoldBackgroundColor: page,
       canvasColor: white,
       disabledColor: primary,

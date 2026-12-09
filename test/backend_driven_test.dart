@@ -8,7 +8,9 @@ import 'package:petcare_services/data/repositories/admin_module_repository_impl.
 import 'package:petcare_services/domain/entities/models.dart';
 import 'package:petcare_services/domain/forms/form_rules.dart';
 import 'package:petcare_services/domain/repositories/admin_module_repository.dart';
-import 'package:petcare_services/presentation/home/views/admin_module_screen.dart';
+import 'package:petcare_services/presentation/records/record_list_screen.dart';
+
+import 'support/finders.dart';
 
 AdminModuleRepositoryImpl _repository(Map<String, Object> routes) =>
     AdminModuleRepositoryImpl((_) async => [],
@@ -114,17 +116,14 @@ void main() {
     const item = MenuItem(
         code: 'transfers', name: 'Transfers', dataTableBlueprintUrl: '/transfers');
     await tester.pumpWidget(MaterialApp(
-      home: AdminModuleScreen(
+      home: RecordListScreen(
         item: item,
         load: () => repository.load('token', item),
         runRowAction: (_, __, ___) async {},
       ),
     ));
     await tester.pumpAndSettle();
-    bool enabled(String label) =>
-        tester.widget<TextButton>(find.widgetWithText(TextButton, label))
-            .onPressed !=
-        null;
+    bool enabled(String label) => buttonEnabled(tester, label);
     expect(enabled('Dispatch'), isTrue);
     expect(enabled('Receive'), isFalse);
 
@@ -139,7 +138,7 @@ void main() {
     });
     const item = MenuItem(code: 'u', name: 'U', dataTableBlueprintUrl: '/t');
     await tester.pumpWidget(MaterialApp(
-      home: AdminModuleScreen(
+      home: RecordListScreen(
           item: item, load: () => repository.load('token', item)),
     ));
     await tester.pumpAndSettle();

@@ -11,7 +11,7 @@ import '../../../domain/repositories/cart_repository.dart';
 import '../../orders/viewmodels/cart_view_model.dart';
 import '../dashboard/dashboard_blueprint.dart';
 import '../dashboard/dashboard_screen.dart';
-import 'admin_module_screen.dart';
+import '../../records/record_list_screen.dart';
 import 'app_drawer.dart';
 import 'module_record_screen.dart';
 import 'profile_dialog.dart';
@@ -221,7 +221,7 @@ class _PetWorkHomeScreenState extends State<PetWorkHomeScreen> {
 
   Widget _module(MenuItem item,
           {Key? key, Widget? drawer, String? parentCode}) =>
-      AdminModuleScreen(
+      RecordListScreen(
         key: key,
         item: item,
         drawer: drawer,
@@ -264,6 +264,8 @@ class _PetWorkHomeScreenState extends State<PetWorkHomeScreen> {
             _repository.loadCreateForm(_token, config, rowAction: action)),
         runRowAction: (config, record, action) => _authorized(
             () => _repository.runRowAction(_token, config, record, action)),
+        runSelectionAction: (config, action, records) => _authorized(() =>
+            _repository.runSelectionAction(_token, config, action, records)),
         loadRecordDetails: (config, record, action) => _authorized(() =>
             _repository.loadRecordDetails(_token, config, record,
                 rowAction: action)),
