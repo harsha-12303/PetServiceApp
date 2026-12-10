@@ -30,9 +30,12 @@ class TablePager extends StatelessWidget {
     final last = page * pageSize + rowCount;
     final square =
         RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.md));
+    // Compact: 32 px buttons with small chevrons.
+    const button = Size.square(32);
+    const compact = VisualDensity.compact;
     return Container(
-      margin: const EdgeInsets.only(top: 16),
-      padding: const EdgeInsets.only(top: 12),
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.only(top: 8),
       decoration: const BoxDecoration(
         border: Border(top: BorderSide(color: Gray.g2)),
       ),
@@ -42,7 +45,7 @@ class TablePager extends StatelessWidget {
             rowCount == 0 ? 'No rows on this page' : 'Showing $first–$last',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 13, color: Tone.dimmed),
+            style: const TextStyle(fontSize: 12, color: Tone.dimmed),
           ),
         ),
         IconButton.outlined(
@@ -53,14 +56,19 @@ class TablePager extends StatelessWidget {
             shape: square,
             side: const BorderSide(color: Gray.g3),
             foregroundColor: Gray.g8,
+            fixedSize: button,
+            minimumSize: button,
+            padding: EdgeInsets.zero,
+            visualDensity: compact,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
-          icon: const Icon(Icons.chevron_left_rounded),
+          icon: const Icon(Icons.chevron_left_rounded, size: 18),
         ),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
+          padding: const EdgeInsets.symmetric(horizontal: 10),
           child: Text('Page ${page + 1}',
-              style:
-                  const TextStyle(fontWeight: FontWeight.w500, color: Gray.g8)),
+              style: const TextStyle(
+                  fontSize: 13, fontWeight: FontWeight.w500, color: Gray.g8)),
         ),
         IconButton.filled(
           key: const ValueKey('pager-next'),
@@ -72,8 +80,13 @@ class TablePager extends StatelessWidget {
             foregroundColor: Colors.white,
             disabledBackgroundColor: Gray.g2,
             disabledForegroundColor: Gray.g5,
+            fixedSize: button,
+            minimumSize: button,
+            padding: EdgeInsets.zero,
+            visualDensity: compact,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
-          icon: const Icon(Icons.chevron_right_rounded),
+          icon: const Icon(Icons.chevron_right_rounded, size: 18),
         ),
       ]),
     );

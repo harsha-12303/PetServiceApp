@@ -13,6 +13,7 @@ import '../orders/views/cart_screen.dart';
 import '../orders/views/product_detail_screen.dart';
 import '../shared/widgets/barcode_scanner_dialog.dart';
 import '../shared/widgets/menu_icons.dart';
+import 'action_menu.dart';
 import 'cart_stepper.dart';
 import 'quick_search_bar.dart';
 import 'record_card.dart';
@@ -859,22 +860,20 @@ class _RecordListScreenState extends State<RecordListScreen> {
           ),
         ),
       if (others.isNotEmpty)
-        PopupMenuButton<AdminRowAction>(
-          key: const ValueKey('header-more'),
-          tooltip: 'More actions',
-          icon: const Icon(Icons.more_vert_rounded),
-          onSelected: (action) => _runHeaderAction(config, action),
-          itemBuilder: (_) => [
-            for (final action in others)
-              PopupMenuItem(
-                value: action,
-                enabled: !_runningAction && _canRunHeaderAction(action),
-                child: Text(action.isSelectionAction && _selected.isNotEmpty
-                    ? '${action.label} (${_selected.length})'
-                    : action.label),
-              ),
-          ],
-        ),
+        ActionMenu(entries: [
+          for (final action in others)
+            ActionMenuEntry(
+              label: action.label,
+              icon: actionIcon(action.definition) ??
+                  iconForName(action.definition['iconName']?.toString()) ??
+                  Icons.bolt_rounded,
+              color: actionColor(action.definition),
+              enabled: !_runningAction && _canRunHeaderAction(action),
+              hint: action.isSelectionAction ? 'Select rows first' : null,
+              count: action.isSelectionAction ? _selected.length : 0,
+              onTap: () => _runHeaderAction(config, action),
+            ),
+        ]),
     ];
   }
 

@@ -392,6 +392,7 @@ const _faIcons = <String, IconData>{
   'fa-cart-plus': Icons.add_shopping_cart_rounded,
   'fa-check': Icons.check_rounded,
   'fa-times': Icons.close_rounded,
+  'fa-upload': Icons.upload_rounded,
 };
 
 String? _text(Object? value) =>
