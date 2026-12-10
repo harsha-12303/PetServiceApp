@@ -291,11 +291,11 @@ class _BillDetails extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    Widget row(String label, double amount, {bool discount = false}) => Padding(
+    Widget row(String label, double amount) => Padding(
           padding: const EdgeInsets.only(bottom: 10),
           child: Row(children: [
             Expanded(child: Text(label)),
-            Text(discount ? '− ${_money(amount)}' : _money(amount)),
+            Text(_money(amount)),
           ]),
         );
     return Container(
@@ -307,7 +307,7 @@ class _BillDetails extends StatelessWidget {
         const SizedBox(height: 18),
         row('Items total', cart.subtotal),
         for (final charge in cart.charges)
-          row(charge.label, charge.amount, discount: charge.isDiscount),
+          row(charge.label, charge.amount),
         const Padding(
           padding: EdgeInsets.only(top: 4, bottom: 14),
           child: Divider(height: 1, color: AppColors.border),

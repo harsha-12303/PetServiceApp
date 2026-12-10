@@ -83,8 +83,8 @@ class CardLayout {
   }
 }
 
-/// A product-style card: picture with discount badge, a 3-line title, extra
-/// fields, the offer row (size, MRP, selling price) and the actions.
+/// A product-style card: picture, a 3-line title, extra fields, the offer
+/// row (size and MRP) and the actions.
 /// Pressing or hovering lifts it 4 px (no lift with reduced motion).
 class RecordCard extends StatefulWidget {
   const RecordCard({
@@ -121,7 +121,7 @@ class _RecordCardState extends State<RecordCard> {
     final content = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _Picture(source: layout.pictureOf(record), discount: offer.discount),
+        _Picture(source: layout.pictureOf(record)),
         const SizedBox(height: CardLayout._gap),
         const SizedBox(height: 6),
         SizedBox(
@@ -205,10 +205,9 @@ class _RecordCardState extends State<RecordCard> {
 }
 
 class _Picture extends StatelessWidget {
-  const _Picture({required this.source, required this.discount});
+  const _Picture({required this.source});
 
   final Object? source;
-  final num? discount;
 
   @override
   Widget build(BuildContext context) => AspectRatio(
@@ -219,39 +218,12 @@ class _Picture extends StatelessWidget {
             color: Gray.g0,
             borderRadius: BorderRadius.circular(Radii.md),
           ),
-          child: Stack(fit: StackFit.expand, children: [
-            RecordImage(source: source, cacheWidth: 480),
-            if (discount != null && discount! > 0)
-              Positioned(
-                top: 0,
-                left: 0,
-                child: Container(
-                  constraints: const BoxConstraints(minWidth: 42),
-                  padding: const EdgeInsets.fromLTRB(5, 4, 5, 4),
-                  decoration: const BoxDecoration(
-                    color: Brand.c600,
-                    borderRadius: BorderRadius.only(
-                        bottomRight: Radius.circular(Radii.sm)),
-                  ),
-                  child: Text(
-                    '${discount!.round()}%\nOFF',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
-                      height: 1.15,
-                    ),
-                  ),
-                ),
-              ),
-          ]),
+          child: RecordImage(source: source, cacheWidth: 480),
         ),
       );
 }
 
-/// Size on the left; prices on the right (MRP big, selling price small
-/// above it when it differs), aligned to the bottom.
+/// Size on the left; the MRP on the right, aligned to the bottom.
 class _OfferRow extends StatelessWidget {
   const _OfferRow({required this.offer});
 
@@ -274,31 +246,18 @@ class _OfferRow extends StatelessWidget {
               ),
             ),
           ),
-          if (offer.main != null) ...[
+          if (offer.mrp != null) ...[
             const SizedBox(width: 6),
-            Column(
-              mainAxisAlignment: MainAxisAlignment.end,
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                if (offer.secondary != null)
-                  Text(
-                    formatCurrencyINR(offer.secondary!),
-                    maxLines: 1,
-                    softWrap: false,
-                    style: const TextStyle(fontSize: 10, color: Tone.dimmed),
-                  ),
-                Text(
-                  formatCurrencyINR(offer.main!),
-                  maxLines: 1,
-                  softWrap: false,
-                  style: const TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w800,
-                    height: 20 / 17,
-                    color: Tone.ink,
-                  ),
-                ),
-              ],
+            Text(
+              formatCurrencyINR(offer.mrp!),
+              maxLines: 1,
+              softWrap: false,
+              style: const TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.w800,
+                height: 20 / 17,
+                color: Tone.ink,
+              ),
             ),
           ],
         ],

@@ -12,11 +12,9 @@ import 'cart_screen.dart';
 
 // Shop-style palette additions used on this page.
 const _grey = Color(0xFF6B7280);
-const _green = Color(0xFF1E8E3E);
-const _greenBg = Color(0xFFE6F4EA);
 
 /// Product page in Create Order: swipeable image gallery with dots, brand,
-/// title, price with MRP and discount, pack-size selector, collapsible
+/// title, price (the MRP), pack-size selector, collapsible
 /// description, specifications and a sticky add-to-cart bar.
 class ProductDetailScreen extends StatefulWidget {
   const ProductDetailScreen({
@@ -275,15 +273,7 @@ String _money(Object? v) {
   return n == n.roundToDouble() ? n.toInt().toString() : n.toStringAsFixed(2);
 }
 
-/// Whole-number percentage off MRP, or null when there's no discount.
-int? _discountPercent(Object? price, Object? mrp) {
-  final p = _asNum(price);
-  final m = _asNum(mrp);
-  if (p == null || m == null || m <= 0 || p >= m) return null;
-  return ((m - p) * 100 / m).round();
-}
-
-/// "₹ 3494  ~~₹3999~~  13% off" on one line.
+/// "₹ 3999": the price, which is the MRP.
 class _PriceLine extends StatelessWidget {
   const _PriceLine({required this.product, this.compact = false});
   final Product product;
@@ -293,7 +283,6 @@ class _PriceLine extends StatelessWidget {
   Widget build(BuildContext context) {
     final price = product.price;
     if (price == null || '$price'.isEmpty) return const SizedBox.shrink();
-    final off = _discountPercent(price, product.mrp);
     return Wrap(
       crossAxisAlignment: WrapCrossAlignment.center,
       spacing: 10,
@@ -308,32 +297,6 @@ class _PriceLine extends StatelessWidget {
             letterSpacing: -0.3,
           ),
         ),
-        if (off != null) ...[
-          Text(
-            '₹${_money(product.mrp)}',
-            style: TextStyle(
-              color: _grey,
-              fontSize: compact ? 13 : 16,
-              decoration: TextDecoration.lineThrough,
-              decorationColor: _grey,
-            ),
-          ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            decoration: BoxDecoration(
-              color: _greenBg,
-              borderRadius: BorderRadius.circular(6),
-            ),
-            child: Text(
-              '$off% off',
-              style: TextStyle(
-                color: _green,
-                fontSize: compact ? 11.5 : 13,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-          ),
-        ],
       ],
     );
   }
@@ -690,7 +653,6 @@ class _VariantCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final off = _discountPercent(variant.price, variant.mrp);
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(14),
@@ -721,12 +683,6 @@ class _VariantCard extends StatelessWidget {
                   style: const TextStyle(
                       fontWeight: FontWeight.w600, color: AppColors.text)),
             ],
-            if (off != null)
-              Text('$off% off',
-                  style: const TextStyle(
-                      color: _green,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700)),
           ],
         ),
       ),

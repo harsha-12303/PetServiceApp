@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart';
 
@@ -271,12 +272,8 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
     final hasCart = config.actions.any(mentionsCart) ||
         config.rowAction('addToCart', includeHidden: true) != null;
     final hasImage = columns.any((column) => column.isImage);
-    final hasPrice = columns.any((column) => const {
-          'finalPrice',
-          'price',
-          'mrpPrice',
-          'sellingPrice'
-        }.contains(column.field));
+    final hasPrice = columns
+        .any((column) => const {'price', ...mrpKeys}.contains(column.field));
     return isProducts || hasCart || (hasImage && hasPrice);
   }
 
@@ -286,6 +283,9 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
     Map? blueprintRow,
   ) {
     final variant = _orderedVariants(record).firstOrNull;
+    // Price: the default variant, else the first variant with an MRP.
+    final priced =
+        _orderedVariants(record).where((v) => mrpIn(v) != null).firstOrNull;
     final image = columns
             .where((column) => column.isImage)
             .map((column) => switch (record[column.field]) {
@@ -305,8 +305,9 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
         {
           ...record,
           if (variant != null)
-            for (final field in ['unitSize', 'unitType', 'finalPrice'])
+            for (final field in ['unitSize', 'unitType'])
               if (variant[field] != null) field: variant[field],
+          if (priced != null) 'mrpPrice': mrpIn(priced),
         },
         imageUrls: [if (image is String) image],
       ),
@@ -1093,6 +1094,29 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
         : await _request(bearerToken, uri,
             method: form.method, jsonBody: buildJsonPayload(form, values));
     _checkWrite(response, 'save record');
+    await _saveFileReply(response);
+  }
+
+  /// Some Save endpoints (such as Generate CSV) reply with a file instead of
+  /// JSON: hand it to the platform's save/download flow.
+  Future<void> _saveFileReply(http.Response response) async {
+    final type = response.headers['content-type'] ?? '';
+    final disposition = response.headers['content-disposition'] ?? '';
+    final isFile = disposition.toLowerCase().contains('attachment') ||
+        (type.isNotEmpty && !type.toLowerCase().contains('json'));
+    if (!isFile || response.bodyBytes.isEmpty) return;
+    final named = RegExp(r'''filename\*?=(?:UTF-8'')?"?([^";]+)"?''',
+            caseSensitive: false)
+        .firstMatch(disposition)
+        ?.group(1);
+    final fileName = named == null
+        ? (type.contains('csv') ? 'download.csv' : 'download')
+        : Uri.decodeComponent(named.trim());
+    await FilePicker.saveFile(
+      fileName: fileName,
+      bytes: response.bodyBytes,
+      mimeType: type.isEmpty ? 'application/octet-stream' : type.split(';').first,
+    );
   }
 
   Future<http.Response> _sendMultipart(
@@ -1129,7 +1153,9 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
         .then((response) {
       reportStatus(response.statusCode);
       return response;
-    }).timeout(const Duration(seconds: 30));
+      // Uploads can make the server generate a file (e.g. a CSV): allow
+      // longer than ordinary requests.
+    }).timeout(const Duration(minutes: 2));
   }
 
   @override

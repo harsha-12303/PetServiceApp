@@ -47,6 +47,7 @@ class _PetWorkHomeScreenState extends State<PetWorkHomeScreen> {
   bool _loggingOut = false;
   bool _hasDashboard = false;
   int _page = 0;
+  late final AppLifecycleListener _lifecycle;
 
   /// The one cart of this session, shared by every screen.
   late final CartViewModel _cart = CartViewModel(
@@ -76,10 +77,13 @@ class _PetWorkHomeScreenState extends State<PetWorkHomeScreen> {
     _menuError = widget.session.menuError;
     // Successful sign-in already fetched the role-specific menu.
     _installMenu(widget.session.menuItems);
+    // The menu changes on the server: pick it up when the app comes back.
+    _lifecycle = AppLifecycleListener(onResume: _refreshMenu);
   }
 
   @override
   void dispose() {
+    _lifecycle.dispose();
     onSessionExpired = null;
     _cart.dispose();
     super.dispose();
@@ -87,18 +91,48 @@ class _PetWorkHomeScreenState extends State<PetWorkHomeScreen> {
 
   void _installMenu(List<MenuItem> items) {
     _menus = items.map((item) => item.asDashboardLeaf()).toList();
-    (MenuItem, MenuItem?)? dashboard(List<MenuItem> items, [MenuItem? parent]) {
-      for (final item in items) {
-        if (item.isDashboard) return (item, parent);
-        final child = dashboard(item.children, item);
-        if (child != null) return child;
-      }
-      return null;
-    }
-
-    final first = dashboard(_menus);
+    final first = _dashboardIn(_menus);
     _hasDashboard = first != null;
     _select(first?.$1 ?? _menus.firstOrNull, first?.$2);
+  }
+
+  (MenuItem, MenuItem?)? _dashboardIn(List<MenuItem> items,
+      [MenuItem? parent]) {
+    for (final item in items) {
+      if (item.isDashboard) return (item, parent);
+      final child = _dashboardIn(item.children, item);
+      if (child != null) return child;
+    }
+    return null;
+  }
+
+  /// Reloads the menu in place: the open page stays open (and keeps its
+  /// highlight when it is still in the menu). Failures keep the old menu.
+  Future<void> _refreshMenu() async {
+    if (_menuLoading || _loggingOut || widget.adminModuleRepository == null) {
+      return;
+    }
+    try {
+      final items = await _authorized(() => _repository.loadMenu(_token));
+      if (!mounted || _loggingOut) return;
+      final menus = items.map((item) => item.asDashboardLeaf()).toList();
+      MenuItem? find(List<MenuItem> list, MenuItem? old) => old == null
+          ? null
+          : list.where((item) => item.code == old.code).firstOrNull;
+      final parent = find(menus, _parent);
+      final active = find(parent?.children ?? menus, _active);
+      setState(() {
+        _menus = menus;
+        _menuError = null;
+        _hasDashboard = _dashboardIn(menus) != null;
+        if (active != null) {
+          _active = active;
+          _parent = parent;
+        }
+      });
+    } on Exception {
+      // Keep the current menu.
+    }
   }
 
   Future<T> _authorized<T>(Future<T> Function() call) async {

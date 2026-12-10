@@ -420,6 +420,10 @@ class _ModuleRecordScreenState extends State<ModuleRecordScreen> {
                     _messageBanner(message),
                     const SizedBox(height: 10),
                   ],
+                  if (_saving && _generatesCsv) ...[
+                    const _LineLoader(label: 'Generating CSV file…'),
+                    const SizedBox(height: 12),
+                  ],
                   buttons,
                 ],
               ),
@@ -429,6 +433,10 @@ class _ModuleRecordScreenState extends State<ModuleRecordScreen> {
       ),
     );
   }
+
+  /// A form named for CSV (e.g. "Generate CSV") replies with a file.
+  bool get _generatesCsv =>
+      '${widget.title} ${widget.sectionName}'.toLowerCase().contains('csv');
 
   Widget _messageBanner(String message) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -740,4 +748,75 @@ class _ModuleRecordScreenState extends State<ModuleRecordScreen> {
       onSaved: save,
     ));
   }
+}
+
+/// One thin track with a short blue bar gliding left and right, and a
+/// caption below.
+class _LineLoader extends StatefulWidget {
+  const _LineLoader({required this.label});
+
+  final String label;
+
+  @override
+  State<_LineLoader> createState() => _LineLoaderState();
+}
+
+class _LineLoaderState extends State<_LineLoader>
+    with SingleTickerProviderStateMixin {
+  late final _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1100),
+  )..repeat(reverse: true);
+  late final _position =
+      CurvedAnimation(parent: _controller, curve: Curves.easeInOutCubic);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          RepaintBoundary(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(2),
+              child: SizedBox(
+                height: 3,
+                child: ColoredBox(
+                  color: AppColors.primaryTint,
+                  child: AnimatedBuilder(
+                    animation: _position,
+                    builder: (context, child) => Align(
+                      alignment: Alignment(_position.value * 2 - 1, 0),
+                      child: child,
+                    ),
+                    child: const FractionallySizedBox(
+                      widthFactor: 0.3,
+                      heightFactor: 1,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: AppColors.primary,
+                          borderRadius: BorderRadius.all(Radius.circular(2)),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            widget.label,
+            style: const TextStyle(
+              color: AppColors.textMuted,
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      );
 }

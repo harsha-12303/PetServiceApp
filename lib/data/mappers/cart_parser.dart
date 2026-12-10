@@ -11,14 +11,6 @@ const _nameKeys = ['productName', 'name', 'title', 'displayName'];
 const _variantNameKeys = ['variantName', 'variantTitle', 'skuName', 'itemName'];
 const _sizeKeys = ['unitSize', 'size', 'packSize', 'weight'];
 const _unitKeys = ['unitType', 'unit'];
-const _priceKeys = [
-  'finalPrice',
-  'unitPrice',
-  'sellingPrice',
-  'salePrice',
-  'price',
-];
-const _mrpKeys = ['mrp', 'mrpPrice', 'maximumRetailPrice'];
 const _cartIdKeys = ['cartId', 'cartCode', 'cartNumber', 'id'];
 const _totalKeys = ['grandTotal', 'totalAmount', 'total', 'payableAmount'];
 const _chargeKeys = [
@@ -59,9 +51,6 @@ CartSnapshot parseCart(Object? body) {
       if (parseLooseNumber(_firstIn(scopes, keys)) case final amount?
           when amount != 0)
         CartCharge(label, amount),
-    if (parseLooseNumber(_firstIn(scopes, const ['discount']))
-        case final discount? when discount != 0)
-      CartCharge('Discount', discount.abs(), isDiscount: true),
   ];
   return CartSnapshot(
     items: items,
@@ -135,6 +124,8 @@ CartItem? _lineFrom(Map obj) {
   }
 
   final image = _imageIn(sources);
+  // The price is the MRP: the line first, then its variant, then product.
+  final mrp = parseLooseNumber(lookup(mrpKeys));
   return CartItem(
     product: Product(
       name: _text(lookup(_nameKeys)) ??
@@ -145,8 +136,8 @@ CartItem? _lineFrom(Map obj) {
       variantId: variantId,
       unitSize: _text(lookup(_sizeKeys)),
       unitType: _text(lookup(_unitKeys)),
-      price: parseLooseNumber(lookup(_priceKeys)),
-      mrp: parseLooseNumber(lookup(_mrpKeys)),
+      price: mrp,
+      mrp: mrp,
       mainImage: image,
       imageUrls: [if (image != null) image],
     ),

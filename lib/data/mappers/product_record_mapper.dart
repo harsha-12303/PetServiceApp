@@ -80,8 +80,8 @@ Product productFromRecord(Map record, {List<String>? imageUrls}) {
     lifeStage: record['lifeStage']?.toString(),
     unitSize: record['unitSize']?.toString(),
     unitType: record['unitType']?.toString(),
-    price: record['finalPrice'],
-    mrp: record['mrpPrice'] ?? record['mrp'],
+    price: mrpIn(record),
+    mrp: mrpIn(record),
     variants: [
       if (record['variants'] is List)
         for (final v in (record['variants'] as List).whereType<Map>())
@@ -90,8 +90,8 @@ Product productFromRecord(Map record, {List<String>? imageUrls}) {
             variantId: variantIdIn(v),
             unitSize: v['unitSize']?.toString(),
             unitType: v['unitType']?.toString(),
-            price: v['finalPrice'] ?? v['price'],
-            mrp: v['mrpPrice'] ?? v['mrp'],
+            price: mrpIn(v),
+            mrp: mrpIn(v),
             images: ProductImagePaths.fromRecord(v),
             isDefault: isDefaultProductVariant(v),
           ),

@@ -223,7 +223,7 @@ class _ModuleRecordGroupState extends State<ModuleRecordGroup> {
       name;
 
   bool _isPrice(ModuleFormField field) =>
-      const {'mrpPrice', 'finalPrice'}.contains(field.input.field) ||
+      field.input.field == 'mrpPrice' ||
       field.maxValueField != null;
 
   List<Map<String, Object?>> _payload() => [

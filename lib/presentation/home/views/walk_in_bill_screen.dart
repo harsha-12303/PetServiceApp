@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../core/constants/app_colors.dart';
+import '../../../domain/entities/models.dart' show mrpIn;
 import '../../../domain/repositories/admin_module_repository.dart';
 import '../../shared/widgets/product_card.dart' show formatRupees;
 import 'thermal_invoice_screen.dart';
@@ -245,6 +246,11 @@ class _BillItem extends StatelessWidget {
       ? item[key] as num
       : num.tryParse(item[key]?.toString() ?? '') ?? 0;
 
+  num get _mrp => switch (mrpIn(item)) {
+        final num value => value,
+        final value => num.tryParse('${value ?? ''}') ?? 0,
+      };
+
   @override
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.all(16),
@@ -263,7 +269,7 @@ class _BillItem extends StatelessWidget {
             const SizedBox(width: 28),
             _Detail(
                 label: 'Unit price',
-                value: '₹${formatRupees(_number('unitPrice'))}'),
+                value: '₹${formatRupees(_mrp)}'),
             const Spacer(),
             _Detail(
               label: 'Total',

@@ -173,19 +173,19 @@ void main() {
             'unitSize': '3',
             'unitType': 'kg',
             'mrpPrice': 1000,
-            'finalPrice': 750,
+            'sellingPrice': 750,
           },
         ],
         'onHand': 4,
       },
-      {'productName': 'Ball', 'price': 99, 'onHand': 1},
+      {'productName': 'Ball', 'mrp': 99, 'sellingPrice': 80, 'onHand': 1},
     ];
     const columns = [
       AdminModuleColumn('productName', 'Product'),
       AdminModuleColumn('onHand', 'In stock'),
     ];
 
-    testWidgets('offer row, badge and equal heights; actions do not open it',
+    testWidgets('offer row shows the MRP only; equal heights; actions',
         (tester) async {
       _size(tester, 1000);
       var opened = 0;
@@ -209,12 +209,13 @@ void main() {
       )));
       await tester.pumpAndSettle();
 
-      expect(find.text('25%\nOFF'), findsOneWidget);
+      expect(find.textContaining('OFF'), findsNothing);
       expect(find.text('3 kg'), findsOneWidget);
       expect(find.text('₹1,000'), findsOneWidget);
-      expect(find.text('₹750'), findsOneWidget);
-      // No MRP: the selling price is the big amount.
       expect(find.text('₹99'), findsOneWidget);
+      // Selling prices are not shown.
+      expect(find.text('₹750'), findsNothing);
+      expect(find.text('₹80'), findsNothing);
       expect(find.text('In stock '), findsNWidgets(2));
       final cards = find.byType(RecordCard);
       expect(tester.getSize(cards.first).height,
