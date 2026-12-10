@@ -272,12 +272,8 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
     final hasCart = config.actions.any(mentionsCart) ||
         config.rowAction('addToCart', includeHidden: true) != null;
     final hasImage = columns.any((column) => column.isImage);
-    final hasPrice = columns.any((column) => const {
-          'finalPrice',
-          'price',
-          'mrpPrice',
-          'sellingPrice'
-        }.contains(column.field));
+    final hasPrice = columns
+        .any((column) => const {'price', ...mrpKeys}.contains(column.field));
     return isProducts || hasCart || (hasImage && hasPrice);
   }
 
@@ -287,6 +283,9 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
     Map? blueprintRow,
   ) {
     final variant = _orderedVariants(record).firstOrNull;
+    // Price: the default variant, else the first variant with an MRP.
+    final priced =
+        _orderedVariants(record).where((v) => mrpIn(v) != null).firstOrNull;
     final image = columns
             .where((column) => column.isImage)
             .map((column) => switch (record[column.field]) {
@@ -306,8 +305,9 @@ class AdminModuleRepositoryImpl implements AdminModuleRepository {
         {
           ...record,
           if (variant != null)
-            for (final field in ['unitSize', 'unitType', 'finalPrice'])
+            for (final field in ['unitSize', 'unitType'])
               if (variant[field] != null) field: variant[field],
+          if (priced != null) 'mrpPrice': mrpIn(priced),
         },
         imageUrls: [if (image is String) image],
       ),

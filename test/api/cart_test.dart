@@ -43,7 +43,7 @@ void main() {
                 'upc': 'V1',
                 'unitSize': '500',
                 'unitType': 'g',
-                'finalPrice': '₹660',
+                'sellingPrice': '₹660',
                 'mrp': 'Rs. 700.50',
                 'subImages': ['https://x/sub.png'],
                 'mainImage': 'https://x/main.png',
@@ -62,7 +62,7 @@ void main() {
       expect(line.quantity, 2);
       expect(line.name, 'Kibble');
       expect(line.size, '500 g');
-      expect(line.price, 660);
+      expect(line.price, 700.5);
       expect(line.mrp, 700.5);
       expect(line.imageUrl, 'https://x/main.png');
       expect(cart.quantityOf('V1'), 2);

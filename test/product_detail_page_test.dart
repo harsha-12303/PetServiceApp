@@ -85,7 +85,7 @@ void main() {
     expect(find.text('1/3'), findsOneWidget);
   });
 
-  testWidgets('picking a size switches price, discount and cart variant',
+  testWidgets('picking a size switches the MRP price and cart variant',
       (tester) async {
     final catalog = await _open(
       tester,
@@ -97,7 +97,7 @@ void main() {
             'upc': '2000000000014',
             'unitSize': '1',
             'unitType': 'kg',
-            'finalPrice': 450,
+            'sellingPrice': 450,
             'mrpPrice': 500,
             'isDefault': true,
           },
@@ -106,20 +106,20 @@ void main() {
             'variantId': 'VAR-3KG',
             'unitSize': '3',
             'unitType': 'kg',
-            'finalPrice': 1200,
+            'sellingPrice': 1200,
             'mrpPrice': 1600,
           },
         ],
       }),
     );
     expect(find.text('Select size'), findsOneWidget);
-    expect(find.text('₹ 450'), findsWidgets);
-    expect(find.text('10% off'), findsWidgets);
+    expect(find.text('₹ 500'), findsWidgets);
+    expect(find.textContaining('% off'), findsNothing);
 
     await tester.tap(find.text('3 kg'));
     await tester.pumpAndSettle();
-    expect(find.text('₹ 1200'), findsWidgets);
-    expect(find.text('25% off'), findsWidgets);
+    expect(find.text('₹ 1600'), findsWidgets);
+    expect(find.textContaining('% off'), findsNothing);
 
     await tester.tap(find.text('Add to Cart'));
     await tester.pumpAndSettle();

@@ -22,7 +22,7 @@ void main() {
                 'variant': {
                   'id': 'VAR-1',
                   'variantName': 'Chicken',
-                  'finalPrice': 'Rs. 650.00',
+                  'sellingPrice': 'Rs. 650.00',
                   'mrp': '₹700',
                   'unitSize': '1.5',
                   'unitType': 'kg',
@@ -44,7 +44,7 @@ void main() {
       expect(line.lineId, const CartLineId.variant('VAR-1'));
       expect(line.product.name, 'Adult Kibble');
       expect(line.variantName, 'Chicken');
-      expect(line.product.price, 650.0);
+      expect(line.product.price, 700.0);
       expect(line.product.mrp, 700.0);
       expect(line.product.unitLabel, '1.5 kg');
       expect(line.product.mainImage, 'https://cdn.test/kibble.png');
@@ -53,12 +53,8 @@ void main() {
       expect(cart.grandTotal, 1349.5);
       expect(cart.payable, 1349.5);
       expect(
-        [for (final c in cart.charges) (c.label, c.amount, c.isDiscount)],
-        [
-          ('Delivery charge', 40.0, false),
-          ('GST', 9.5, false),
-          ('Discount', 50.0, true),
-        ],
+        [for (final c in cart.charges) (c.label, c.amount)],
+        [('Delivery charge', 40.0), ('GST', 9.5)],
       );
     });
 
@@ -165,18 +161,50 @@ void main() {
       expect(cart.grandTotal, isNull);
     });
 
-    test('without a grand total, payable is subtotal + charges − discount',
-        () {
+    test('two items priced at MRP: line totals, items and grand total', () {
       final cart = parseCart({
         'handlingFee': '10',
         'discount': 25,
         'items': [
-          {'upc': 'A', 'quantity': 2, 'price': '₹100'},
-          {'upc': 'B', 'quantity': 1, 'sellingPrice': 50},
+          // MRP on the line wins over its variant's and selling prices.
+          {
+            'upc': 'A',
+            'quantity': 2,
+            'mrpPrice': '₹100',
+            'unitPrice': 0,
+            'variant': {'mrpPrice': 90},
+          },
+          // No MRP on the line: the variant's `mrp`, then the product's.
+          {
+            'upc': 'B',
+            'quantity': 3,
+            'sellingPrice': 0,
+            'salePrice': 0,
+            'variant': {'mrp': 50},
+            'product': {'maximumRetailPrice': 60},
+          },
         ],
       });
-      expect(cart.subtotal, 250);
-      expect(cart.payable, 235);
+      final [a, b] = cart.items;
+      expect(a.product.price, 100);
+      expect(b.product.price, 50);
+      expect(cart.subtotal, 2 * 100 + 3 * 50);
+      // The API's discount is not shown or subtracted.
+      expect(cart.charges.map((c) => c.label), ['Handling charge']);
+      expect(cart.payable, 350 + 10);
+    });
+
+    test('the product MRP is the last fallback', () {
+      final cart = parseCart({
+        'items': [
+          {
+            'upc': 'C',
+            'quantity': 1,
+            'product': {'maximumRetailPrice': '₹60'},
+          },
+        ],
+      });
+      expect(cart.items.single.product.price, 60);
     });
 
     test('an empty or unexpected reply is an empty cart', () {

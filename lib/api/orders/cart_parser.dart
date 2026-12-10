@@ -9,21 +9,14 @@ const _qtyKeys = ['quantity', 'qty', 'cartQuantity', 'count'];
 const _nameKeys = ['productName', 'name', 'title', 'displayName'];
 const _sizeKeys = ['unitSize', 'size', 'packSize', 'weight'];
 const _unitKeys = ['unitType', 'unit'];
-const _priceKeys = [
-  'finalPrice',
-  'unitPrice',
-  'sellingPrice',
-  'salePrice',
-  'price'
-];
-const _mrpKeys = ['mrp', 'mrpPrice', 'maximumRetailPrice'];
+// The price is the MRP.
+const _mrpKeys = ['mrpPrice', 'mrp', 'maximumRetailPrice'];
 const _totalKeys = ['grandTotal', 'totalAmount', 'total', 'payableAmount'];
 const _chargeKeys = [
   ('Delivery charge', ['deliveryCharge', 'deliveryFee']),
   ('Handling charge', ['handlingCharge', 'handlingFee']),
   ('Tax', ['tax']),
   ('GST', ['gst']),
-  ('Discount', ['discount']),
 ];
 final _imageKey = RegExp('image|img|photo|picture|thumb', caseSensitive: false);
 
@@ -114,7 +107,7 @@ CartLine? _lineFrom(Map obj) {
     quantity: qty,
     name: _text(lookup(_nameKeys)),
     size: _sizeText(_text(lookup(_sizeKeys)), _text(lookup(_unitKeys))),
-    price: parseLooseNumber(lookup(_priceKeys)),
+    price: parseLooseNumber(lookup(_mrpKeys)),
     mrp: parseLooseNumber(lookup(_mrpKeys)),
     imageUrl: _imageIn(sources),
     raw: Map<String, dynamic>.from(obj),

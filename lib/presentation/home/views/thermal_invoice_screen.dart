@@ -6,6 +6,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
+import '../../../domain/entities/models.dart' show mrpIn;
 import 'thermal_printer.dart';
 
 class ThermalInvoiceScreen extends StatefulWidget {
@@ -333,7 +334,7 @@ class _Receipt extends StatelessWidget {
     var completeMrp = items.isNotEmpty;
     for (final item in items) {
       final quantity = _number(item['quantity']);
-      final mrp = _number(item['mrp'] ?? item['unitPrice']);
+      final mrp = _number(mrpIn(item));
       units += quantity ?? 0;
       if (quantity == null || mrp == null) {
         completeMrp = false;
@@ -437,11 +438,11 @@ class _Receipt extends StatelessWidget {
                       item['name'] ??
                       item['upc']),
                   qty: _text(item['quantity']),
-                  mrp: _money(_number(item['mrp'] ?? item['unitPrice'])),
+                  mrp: _money(_number(mrpIn(item))),
                   price: _money(_number(item['lineTotal'] ??
-                      (_number(item['unitPrice']) != null &&
+                      (_number(mrpIn(item)) != null &&
                               _number(item['quantity']) != null
-                          ? _number(item['unitPrice'])! *
+                          ? _number(mrpIn(item))! *
                               _number(item['quantity'])!
                           : null))),
                 ),

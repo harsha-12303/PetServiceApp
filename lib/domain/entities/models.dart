@@ -256,14 +256,23 @@ class CartItem {
   }
 }
 
-/// A non-zero bill line returned with the cart (delivery, tax, discount…).
+/// The price is the MRP: these keys, in order.
+const mrpKeys = ['mrpPrice', 'mrp', 'maximumRetailPrice'];
+
+Object? mrpIn(Map? map) {
+  if (map == null) return null;
+  for (final key in mrpKeys) {
+    final value = map[key];
+    if (value != null && '$value'.trim().isNotEmpty) return value;
+  }
+  return null;
+}
+
+/// A non-zero bill line returned with the cart (delivery, tax…).
 class CartCharge {
-  const CartCharge(this.label, this.amount, {this.isDiscount = false});
+  const CartCharge(this.label, this.amount);
   final String label;
   final double amount;
-
-  /// Discounts are subtracted from the total.
-  final bool isDiscount;
 }
 
 /// The cart as the server returned it.
@@ -295,14 +304,10 @@ class CartSnapshot {
       (sum, item) =>
           sum + (parseLooseNumber(item.product.price) ?? 0) * item.quantity);
 
-  /// The server's grand total, else subtotal plus charges minus discounts.
+  /// The server's grand total, else subtotal plus charges.
   double get payable =>
       grandTotal ??
-      charges.fold(
-          subtotal,
-          (sum, charge) => charge.isDiscount
-              ? sum - charge.amount.abs()
-              : sum + charge.amount);
+      charges.fold(subtotal, (sum, charge) => sum + charge.amount);
 }
 
 /// Numbers may arrive as strings like "₹1,299": keep only digits, `.` and

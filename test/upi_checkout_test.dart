@@ -86,7 +86,7 @@ class _Backend {
                 {
                   'productName': 'Kibble',
                   'upc': '123',
-                  'finalPrice': 1485,
+                  'mrpPrice': 1485,
                   'quantity': 1,
                 },
             ],

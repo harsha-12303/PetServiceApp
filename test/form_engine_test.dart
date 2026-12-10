@@ -68,7 +68,7 @@ void main() {
     });
 
     test('maxValueField: not above the sibling field', () {
-      final price = _field('finalPrice', maxValueField: 'mrpPrice');
+      final price = _field('sellingPrice', maxValueField: 'mrpPrice');
       String? sibling(String name) => name == 'mrpPrice' ? '120' : null;
       expect(validateFormText(price, '100', sibling: sibling), isNull);
       expect(

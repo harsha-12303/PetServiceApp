@@ -618,7 +618,7 @@ void main() {
                     {
                       'productName': 'Kibble',
                       'upc': '123',
-                      'finalPrice': 50,
+                      'mrpPrice': 50,
                       'quantity': 1,
                     },
                 ],
@@ -1076,7 +1076,7 @@ void main() {
                   {'field': 'unitSize', 'displayName': 'Unit Size'},
                   {'field': 'mrpPrice'},
                   {
-                    'field': 'finalPrice',
+                    'field': 'sellingPrice',
                     'displayName': 'Price',
                     'rules': [
                       {'maxValueField': 'mrpPrice'}
@@ -1100,7 +1100,7 @@ void main() {
                 'upc': 'VAR-41',
                 'unitSize': '100',
                 'mrpPrice': 120,
-                'finalPrice': 100,
+                'sellingPrice': 100,
                 'isDefault': true,
                 'mainImage': image,
               }
@@ -1120,7 +1120,7 @@ void main() {
               'upc': 'VAR-41',
               'unitSize': '100',
               'mrpPrice': 120,
-              'finalPrice': 90.5,
+              'sellingPrice': 90.5,
               'isDefault': true,
               'mainImage': image,
             }
@@ -2218,7 +2218,7 @@ void main() {
               {'field': 'brandName', 'displayName': 'Brand'},
               {'field': 'unitSize', 'displayName': 'Size'},
               {'field': 'unitType', 'displayName': 'Unit'},
-              {'field': 'finalPrice', 'displayName': 'Price'},
+              {'field': 'mrpPrice', 'displayName': 'MRP'},
             ],
           },
         '/product-records' => {
@@ -2242,7 +2242,7 @@ void main() {
                     'isActive': true,
                     'isDefault': false,
                     'unitSize': '500g',
-                    'finalPrice': 225,
+                    'mrpPrice': 225,
                     'mainImage':
                         'https://storage.googleapis.com/petcare/other.webp',
                   },
@@ -2252,7 +2252,7 @@ void main() {
                     'isDefault': true,
                     'unitSize': '100g',
                     'unitType': 'g',
-                    'finalPrice': 99,
+                    'mrpPrice': 99,
                     'mainImage': cloudUrl,
                     'subImages': [
                       'https://storage.googleapis.com/petcare/side.webp'
@@ -2505,7 +2505,7 @@ void main() {
                 'displayName': 'MRP Price',
                 'mobileDisplay': false
               },
-              {'field': 'finalPrice', 'displayName': 'Price'},
+              {'field': 'sellingPrice', 'displayName': 'Price'},
               {'field': 'onHand', 'displayName': 'In Store:'},
             ],
             'dataApi': '/inventory/api/variants/mylocation',
@@ -2545,7 +2545,7 @@ void main() {
                 'unitType': 'kg',
                 'unitSize': '20',
                 'mrpPrice': 5600.0,
-                'finalPrice': 4528.0,
+                'sellingPrice': 4528.0,
                 'onHand': 3,
               },
             ],
@@ -2597,9 +2597,10 @@ void main() {
     // Fields already in the name are not repeated below it.
     expect(find.text('All Breed Sizes'), findsOneWidget);
     expect(find.text('20 kg'), findsOneWidget);
-    expect(find.text('19%\nOFF'), findsOneWidget);
+    expect(find.textContaining('OFF'), findsNothing);
     expect(find.text('₹5,600'), findsOneWidget);
-    expect(find.text('₹4,528'), findsOneWidget);
+    // The MRP is the price; selling prices are not shown.
+    expect(find.text('₹4,528'), findsNothing);
     // Other columns are label / value rows.
     expect(find.text('In Store: '), findsOneWidget);
     expect(find.text('3'), findsOneWidget);
@@ -2640,9 +2641,9 @@ void main() {
     expect(columns(), 2);
     expect(find.byType(RecordCard), findsOneWidget);
     expect(find.text('20 kg'), findsOneWidget);
-    expect(find.text('19%\nOFF'), findsOneWidget);
+    expect(find.textContaining('OFF'), findsNothing);
     expect(find.text('₹5,600'), findsOneWidget);
-    expect(find.text('₹4,528'), findsOneWidget);
+    expect(find.text('₹4,528'), findsNothing);
     expect(find.text('In Store: '), findsOneWidget);
     expect(tester.takeException(), isNull);
 

@@ -61,51 +61,50 @@ void main() {
   });
 
   group('cardOfferOf', () {
-    test('reads the default variant and computes the discount', () {
+    test('reads the default variant: its MRP is the price', () {
       final offer = cardOfferOf({
         'variants': [
           {
             'unitSize': '1',
             'unitType': 'kg',
             'mrpPrice': 500,
-            'finalPrice': 400
+            'sellingPrice': 400
           },
           {
             'isDefault': true,
             'unitSize': '3 kg',
             'unitType': 'kg',
             'mrpPrice': '₹1,000',
-            'finalPrice': 750,
+            'sellingPrice': 750,
           },
         ],
       });
       expect(offer.size, '3 kg');
       expect(offer.mrp, 1000);
-      expect(offer.price, 750);
-      expect(offer.main, 1000);
-      expect(offer.secondary, 750);
-      expect(offer.discount, 25);
     });
 
-    test('first priced variant, MRP from the product, sent discount wins', () {
-      final offer = cardOfferOf({
+    test('first variant with an MRP, else the product', () {
+      final withMrp = cardOfferOf({
         'mrp': 200,
-        'discountPercent': 12,
         'variants': [
-          {'size': '500'},
-          {'size': '500', 'unit': 'g', 'price': 180},
+          {'size': '500', 'price': 180},
+          {'size': '500', 'unit': 'g', 'maximumRetailPrice': 220},
         ],
       });
-      expect(offer.size, '500 g');
-      expect(offer.mrp, 200);
-      expect(offer.discount, 12);
+      expect(withMrp.size, '500 g');
+      expect(withMrp.mrp, 220);
+      final fromProduct = cardOfferOf({
+        'mrp': 200,
+        'variants': [
+          {'size': '500', 'sellingPrice': 180},
+        ],
+      });
+      expect(fromProduct.mrp, 200);
     });
 
-    test('without an MRP the selling price is the main amount', () {
-      final offer = cardOfferOf({'sellingPrice': 99});
-      expect(offer.main, 99);
-      expect(offer.secondary, isNull);
-      expect(offer.discount, isNull);
+    test('selling prices are never the price', () {
+      final offer = cardOfferOf({'sellingPrice': 99, 'salePrice': 90});
+      expect(offer.mrp, isNull);
     });
   });
 

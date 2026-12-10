@@ -238,45 +238,34 @@ AdminModuleColumn? titleColumnOf(Map record, List<AdminModuleColumn> columns) {
 const _sizeKeys = ['unitSize', 'size', 'packSize', 'weight', 'sizeName'];
 const _unitKeys = ['unitType', 'unit', 'measureType', 'measurementUnit'];
 const _mrpKeys = ['mrpPrice', 'mrp', 'maximumRetailPrice'];
-const _priceKeys = ['finalPrice', 'sellingPrice', 'salePrice', 'price'];
 const _discountKeys = ['discount', 'discountPercent', 'discountPercentage'];
+final _priceField = RegExp('price', caseSensitive: false);
 
-/// Fields the offer row shows, so cards don't repeat them as extra fields.
-final offerFields = {
-  ..._sizeKeys,
-  ..._unitKeys,
-  ..._mrpKeys,
-  ..._priceKeys,
-  ..._discountKeys,
-};
+/// Fields cards never list as extra fields: the offer row's size and price
+/// (any "...price" column), and discounts, which are no longer shown.
+bool isOfferField(String field) =>
+    _sizeKeys.contains(field) ||
+    _unitKeys.contains(field) ||
+    _mrpKeys.contains(field) ||
+    _discountKeys.contains(field) ||
+    _priceField.hasMatch(field);
 
 class CardOffer {
-  const CardOffer({this.size, this.mrp, this.price, this.discount});
+  const CardOffer({this.size, this.mrp});
 
   final String? size;
+
+  /// The price, which is the MRP.
   final num? mrp;
-  final num? price;
-
-  /// Whole percent; null when there is none.
-  final num? discount;
-
-  /// The big amount: the MRP, else the selling price.
-  num? get main => mrp ?? price;
-
-  /// The small amount above it: the selling price when it differs.
-  num? get secondary =>
-      mrp != null && price != null && price != mrp ? price : null;
 }
 
-/// Size, MRP, selling price and discount, from the default variant, else
-/// the first variant with a price or MRP, else the record itself.
+/// Size and MRP, from the default variant, else the first variant with an
+/// MRP, else the record itself.
 CardOffer cardOfferOf(Map record) {
   final variants = _variants(record);
   final variant = variants.where((v) => v['isDefault'] == true).firstOrNull ??
       variants
-          .where((v) =>
-              _first(v, _priceKeys, parseAmount) != null ||
-              _first(v, _mrpKeys, parseAmount) != null)
+          .where((v) => _first(v, _mrpKeys, parseAmount) != null)
           .firstOrNull;
   T? pick<T>(List<String> keys, T? Function(Object?) read) =>
       (variant == null ? null : _first(variant, keys, read)) ??
@@ -284,19 +273,9 @@ CardOffer cardOfferOf(Map record) {
 
   final size = pick(_sizeKeys, nameOf);
   final unit = pick(_unitKeys, nameOf);
-  final mrp = pick(_mrpKeys, parseAmount);
-  final price = pick(_priceKeys, parseAmount);
-  final sent = pick(_discountKeys, parseAmount);
-  final discount = sent != null && sent > 0
-      ? sent.round()
-      : mrp != null && price != null && mrp > price && mrp > 0
-          ? ((mrp - price) / mrp * 100).round()
-          : null;
   return CardOffer(
     size: _sizeText(size, unit),
-    mrp: mrp,
-    price: price,
-    discount: discount != null && discount > 0 ? discount : null,
+    mrp: pick(_mrpKeys, parseAmount),
   );
 }
 
@@ -332,7 +311,7 @@ List<AdminModuleColumn> cardExtraColumns(
             c.mobileDisplay != false &&
             c.showOnMobile &&
             !_titleFields.contains(c.field) &&
-            !offerFields.contains(c.field.split('.').last))
+            !isOfferField(c.field.split('.').last))
         .toList(growable: false);
 
 // ---------------------------------------------------------------- table cells

@@ -482,11 +482,11 @@ class _BillPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    Widget row(String label, double amount, {bool discount = false}) => Padding(
+    Widget row(String label, double amount) => Padding(
           padding: const EdgeInsets.only(bottom: 8),
           child: Row(children: [
             Expanded(child: Text(label, style: const TextStyle(fontSize: 12))),
-            Text(discount ? '− ${_money(amount)}' : _money(amount),
+            Text(_money(amount),
                 style: const TextStyle(fontSize: 12)),
           ]),
         );
@@ -497,7 +497,7 @@ class _BillPanel extends StatelessWidget {
         const SizedBox(height: 12),
         row('Items total', cart.subtotal),
         for (final charge in cart.charges)
-          row(charge.label, charge.amount, discount: charge.isDiscount),
+          row(charge.label, charge.amount),
         const Padding(
           padding: EdgeInsets.only(top: 2, bottom: 10),
           child: Divider(height: 1, color: AppColors.border),
@@ -651,8 +651,7 @@ class _PlacedOrder {
                         .where((text) => text.isNotEmpty)
                         .join(' '),
                     'quantity': item.quantity,
-                    'mrp': item.product.mrp,
-                    'unitPrice': _price(item.product.price),
+                    'mrp': _price(item.product.price),
                   },
               ],
       },
